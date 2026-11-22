@@ -20,6 +20,33 @@ class PaytmChecksumTest {
   private static final String BODY = "{\"paytmMid\":\"M1\",\"paytmTid\":\"T1234567\"}";
 
   @Test
+  void flatFieldsAreSignedInSortedKeyOrderWithEitherTrailingBar() {
+    java.util.Map<String, String> p = new java.util.HashMap<>();
+    p.put("STATUS", "TXN_SUCCESS");
+    p.put("ORDERID", "o1");
+    p.put("MSG", null);
+    p.put("NOTE", "null");
+    assertThat(PaytmChecksum.paramsString(p, true)).isEqualTo("||o1|TXN_SUCCESS|");
+    assertThat(PaytmChecksum.paramsString(p, false)).isEqualTo("||o1|TXN_SUCCESS");
+    String sig = PaytmChecksum.generateParamsSignature(p, KEY);
+    assertThat(PaytmChecksum.verifyParams(p, KEY, sig)).isTrue();
+    // the checksum field itself is never part of what is signed
+    p.put("CHECKSUMHASH", sig);
+    assertThat(PaytmChecksum.verifyParams(p, KEY, sig)).isTrue();
+    // the library's other possible form (trailing bar) is accepted too
+    p.remove("CHECKSUMHASH");
+    String withBar = PaytmChecksum.generateSignature(PaytmChecksum.paramsString(p, true), KEY);
+    assertThat(PaytmChecksum.verifyParams(p, KEY, withBar)).isTrue();
+    // a changed value, another key, or no checksum fails
+    p.put("ORDERID", "o2");
+    assertThat(PaytmChecksum.verifyParams(p, KEY, sig)).isFalse();
+    p.put("ORDERID", "o1");
+    assertThat(PaytmChecksum.verifyParams(p, "fedcba9876543210", sig)).isFalse();
+    assertThat(PaytmChecksum.verifyParams(p, KEY, null)).isFalse();
+    assertThat(PaytmChecksum.paramsString(java.util.Map.of(), false)).isEmpty();
+  }
+
+  @Test
   void roundTripVerifies() {
     String sig = PaytmChecksum.generateSignature(BODY, KEY);
     assertThat(PaytmChecksum.verifySignature(BODY, KEY, sig)).isTrue();

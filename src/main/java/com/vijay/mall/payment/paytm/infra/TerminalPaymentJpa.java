@@ -16,6 +16,9 @@ import org.springframework.data.repository.query.Param;
 
 /** Spring Data access to {@code terminal_payment}. */
 public interface TerminalPaymentJpa extends JpaRepository<TerminalPaymentEntity, UUID> {
+  /** The payment Paytm knows under this merchant transaction id (Paytm's "order id" for a machine sale). */
+  Optional<TerminalPaymentEntity> findByMerchantTransactionId(String merchantTransactionId);
+
   /** The payment started with this idempotency key. */
   Optional<TerminalPaymentEntity> findByIdemKey(String idemKey);
 

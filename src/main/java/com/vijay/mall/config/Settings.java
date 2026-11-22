@@ -123,6 +123,10 @@ public final class Settings {
   /** Bearer token for the settlement API (encrypted). */
   public static final Def PAYTM_SETTLEMENT_TOKEN = secret("paytm.settlement.token", Group.PAYTM, "Settlement API token",
       "Only for the BEARER style. Leave blank to keep the saved one.", "app.paytm.settlement.token", 2000);
+  /** Client id Paytm's Settlement Detail API wants in the {@code clientId} header next to the bearer token. */
+  public static final Def PAYTM_SETTLEMENT_CLIENT_ID = text("paytm.settlement.clientId", Group.PAYTM, "Settlement API client id",
+      "Only for the BEARER style: Paytm's \"unique key for each merchant\", sent as the clientId header. Leave blank if Paytm gave you none.",
+      "app.paytm.settlement.client-id", "", 100);
   /** Address of the secure settlement host. */
   public static final Def PAYTM_SETTLEMENT_BASE_URL = text("paytm.settlement.baseUrl", Group.PAYTM, "Settlement API address (optional)",
       "Leave blank for the standard production address. Must start with https://.", "app.paytm.settlement.base-url", "", 300);
@@ -334,7 +338,7 @@ public final class Settings {
   private static final List<Def> BASE = List.of(RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, ONLINE_TIMEOUT_MINUTES,
       PAYTM_ENABLED, PAYTM_ENVIRONMENT, PAYTM_BASE_URL, PAYTM_MID, PAYTM_MERCHANT_KEY, PAYTM_CHANNEL_ID, PAYTM_POLL_SECONDS,
       PAYTM_WAIT_SECONDS, PAYTM_AUTO_ACCEPT, PAYTM_PAYMENT_MODE, PAYTM_TIMEOUT_CONFIG, PAYTM_SETTLEMENT_ENABLED, PAYTM_SETTLEMENT_AUTH,
-      PAYTM_SETTLEMENT_TOKEN, PAYTM_SETTLEMENT_BASE_URL, PAYTM_SETTLEMENT_SYNC_DAYS,
+      PAYTM_SETTLEMENT_TOKEN, PAYTM_SETTLEMENT_CLIENT_ID, PAYTM_SETTLEMENT_BASE_URL, PAYTM_SETTLEMENT_SYNC_DAYS,
       PAYMENT_GATEWAY_ACCOUNT, ONLINE_PROVIDER, SETTLEMENT_DAYS, POS_DEFAULT_ACCOUNT_CASH, POS_DEFAULT_ACCOUNT_UPI, POS_DEFAULT_ACCOUNT_CARD, POS_TERMINAL_PROVIDER,
       FCM_SERVICE_ACCOUNT, SMS_CHANNEL, SMS_HTTP_URL, SMS_HTTP_METHOD, SMS_HTTP_HEADERS, SMS_HTTP_BODY, SMS_SENDER_ID, SMS_DLT_TEMPLATE_ID,
       SMS_MESSAGE, OTP_CHANNEL, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, OTP_FROM, LOG_LEVEL_APP, LOG_LEVEL_ROOT, LOG_LEVEL_SQL,

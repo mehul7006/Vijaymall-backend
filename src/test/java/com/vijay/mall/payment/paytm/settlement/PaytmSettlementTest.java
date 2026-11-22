@@ -143,7 +143,7 @@ class PaytmSettlementTest {
     List<String> seen = new CopyOnWriteArrayList<>();
     HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     s.createContext("/", ex -> {
-      seen.add(ex.getRequestURI().getPath() + " auth=" + ex.getRequestHeaders().getFirst("Authorization") + " " + new String(ex.getRequestBody().readAllBytes()));
+      seen.add(ex.getRequestURI().getPath() + " auth=" + ex.getRequestHeaders().getFirst("Authorization") + " client=" + ex.getRequestHeaders().getFirst("clientId") + " " + new String(ex.getRequestBody().readAllBytes()));
       byte[] b = body.getBytes();
       ex.sendResponseHeaders(status, b.length);
       ex.getResponseBody().write(b);
@@ -197,6 +197,10 @@ class PaytmSettlementTest {
       cfg.put("paytm.settlement.token", "tok123");
       cfg.put("paytm.settlement.syncDays", "3");
       List<PaytmSettlementRecord> out = client(cfg).sync(Api.DETAIL);
+      assertThat(f.seen().get(0)).contains(" client=null ");
+      cfg.put("paytm.settlement.clientId", "CLIENT-9");
+      client(cfg).sync(Api.DETAIL);
+      assertThat(f.seen().get(1)).startsWith("/merchant-settlement/SettlementDetail auth=Bearer tok123 client=CLIENT-9 ");
       assertThat(f.seen().get(0)).startsWith("/merchant-settlement/SettlementDetail auth=Bearer tok123")
           .contains("\"startDate\":\"2026-11-06\"").contains("\"endDate\":\"2026-11-09\"").contains("\"mid\":\"TESTMID123\"");
       PaytmSettlementRecord r = out.get(0);

@@ -1,0 +1,34 @@
+# Payment sandbox overlay: adds the Paytm card-machine simulator and the Razorpay simulator (tools/payment-sandbox) to a DEV stack.
+#   cd deploy
+#   docker compose -f docker-compose.prod.yml -f docker-compose.sandbox.yml --env-file dev.env up -d --build
+#   docker compose -f docker-compose.prod.yml -f docker-compose.sandbox.yml --env-file dev.env run --rm paytm-machine    # interactive machine
+#   docker compose -f docker-compose.prod.yml -f docker-compose.sandbox.yml --env-file dev.env run --rm razorpay-sim     # interactive Razorpay
+# Both simulators share the api container's network, so the backend reaches them on its own 127.0.0.1. That matters: the admin config only
+# accepts a plain http:// Paytm address when it is localhost / 127.0.0.1.
+# DEV ONLY. With this file the api sends every Razorpay call to the simulator (start it, or online payments fail), never to Razorpay.
+services:
+  api:
+    environment:
+      APP_PAYMENT_RAZORPAY_BASE_URL: http://127.0.0.1:8090
+
+  paytm-machine:
+    profiles: ["sandbox"]
+    image: node:22-alpine
+    network_mode: "service:api"
+    depends_on: [api]
+    working_dir: /sandbox
+    volumes: ["../tools/payment-sandbox:/sandbox:ro"]
+    stdin_open: true
+    tty: true
+    command: ["node", "paytm-machine.js", "--host", "127.0.0.1", "--port", "8089", "--mid", "SANDBOXMID", "--channel", "WEB"]
+
+  razorpay-sim:
+    profiles: ["sandbox"]
+    image: node:22-alpine
+    network_mode: "service:api"
+    depends_on: [api]
+    working_dir: /sandbox
+    volumes: ["../tools/payment-sandbox:/sandbox:ro"]
+    stdin_open: true
+    tty: true
+    command: ["node", "razorpay-sim.js", "serve", "--port", "8090", "--webhook-url", "http://127.0.0.1:8080/api/v1/payments/webhook/razorpay"]

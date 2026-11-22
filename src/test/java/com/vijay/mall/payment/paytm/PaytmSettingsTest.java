@@ -30,6 +30,10 @@ class PaytmSettingsTest {
     assertThat(s.settlementEnabled()).isFalse();
     assertThat(s.syncDays()).isEqualTo(7);
     assertThat(s.settlementToken()).isEmpty();
+    assertThat(s.settlementClientId()).isEmpty();
+    v.put("paytm.settlement.clientId", "  CLIENT-9 ");
+    assertThat(s.settlementClientId()).isEqualTo("CLIENT-9");
+    v.remove("paytm.settlement.clientId");
     assertThat(s.ready()).isTrue();
     v.put("paytm.mid", "");
     v.put("paytm.merchantKey", "");
@@ -43,6 +47,9 @@ class PaytmSettingsTest {
     assertThat(PaytmResultCode.of("0009")).contains(PaytmResultCode.ACCEPTED);
     assertThat(PaytmResultCode.of("0030").orElseThrow().outcome).isEqualTo(PaytmResultCode.Outcome.PENDING);
     assertThat(PaytmResultCode.of("0012").orElseThrow().outcome).isEqualTo(PaytmResultCode.Outcome.RETRY);
+    assertThat(PaytmResultCode.of("0090").orElseThrow().internalCode).isEqualTo("VOID_FAILED");
+    assertThat(PaytmResultCode.of("0090").orElseThrow().outcome).isEqualTo(PaytmResultCode.Outcome.REJECTED);
+    assertThat(PaytmResultCode.of("0180").orElseThrow().internalCode).isEqualTo("VOID_NOT_FOUND");
     assertThat(PaytmResultCode.of("9999")).isEmpty();
   }
 }

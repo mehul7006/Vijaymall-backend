@@ -173,6 +173,47 @@ public class PaymentRepository {
     });
   }
 
+  /**
+   * What a provider's refund notification did to one of our refunds.
+   * @param id the refund
+   * @param applied REFUND_ISSUED (it was not issued and the provider says it was), REFUND_FAILED_NOTED (the provider says it failed; our
+   *     status is left to our own queue) or RECORDED (nothing to change)
+   */
+  public record RefundUpdate(UUID id, String applied) {}
+
+  /**
+   * Reconciles a provider's refund notification with our refund queue, which stays the source of truth: the refund is found by our refund
+   * id (the provider's merchant refund id) or the provider's own refund reference. Success moves a refund that is not yet {@code ISSUED}
+   * to {@code ISSUED} (the money went); failure only writes a note and leaves the status to our own retry; an {@code ISSUED} refund never
+   * changes. Never creates a refund. Empty when no refund matches.
+   */
+  @Transactional
+  public Optional<RefundUpdate> applyRefundNotification(String merchantRefundId, String providerRefundId, boolean success, boolean failed,
+                                                                  String text, Instant now) {
+    RefundEntity r = null;
+    try {
+      if (merchantRefundId != null) r = refunds.findById(UUID.fromString(merchantRefundId.strip())).orElse(null);
+    } catch (IllegalArgumentException notOurs) {
+      r = null;
+    }
+    if (r == null && providerRefundId != null && !providerRefundId.isBlank()) r = refunds.findFirstByProviderRef(providerRefundId.strip()).orElse(null);
+    if (r == null) return Optional.empty();
+    if ("ISSUED".equals(r.status)) return Optional.of(new RefundUpdate(r.id, "RECORDED"));
+    r.updatedAt = now;
+    if (success) {
+      r.status = "ISSUED";
+      if (r.providerRef == null && providerRefundId != null && !providerRefundId.isBlank()) r.providerRef = providerRefundId.strip();
+      r.lastError = null;
+      return Optional.of(new RefundUpdate(r.id, "REFUND_ISSUED"));
+    }
+    if (failed) {
+      String note = "Paytm reported the refund failed" + (text == null || text.isBlank() ? "" : ": " + text.strip());
+      r.lastError = note.substring(0, Math.min(note.length(), 500));
+      return Optional.of(new RefundUpdate(r.id, "REFUND_FAILED_NOTED"));
+    }
+    return Optional.of(new RefundUpdate(r.id, "RECORDED"));
+  }
+
   /** Back to the queue for another try, or FAILED (needs a human) once the tries run out. */
   @Transactional
   public void refundFailed(UUID id, String error, int maxAttempts, Instant now) {

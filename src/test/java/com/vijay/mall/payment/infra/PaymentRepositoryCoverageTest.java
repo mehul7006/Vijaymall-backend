@@ -192,4 +192,53 @@ class PaymentRepositoryCoverageTest {
     assertThat(repo.anomalyRefundExists("pay_a", "duplicate payment")).isTrue();
     assertThat(repo.anomalyRefundExists("pay_b", "duplicate payment")).isFalse();
   }
+
+  // ---------- a provider's refund notification against our own refund queue ----------
+  @Test
+  void aRefundNotificationFindsOurRefundByOurIdAndNeverChangesAnIssuedOne() {
+    RefundEntity r = refund("PROCESSING", 1);
+    r.lastError = "timeout";
+    var u = repo.applyRefundNotification(r.id.toString(), "PRF1", true, false, null, T1).orElseThrow();
+    assertThat(u.id()).isEqualTo(r.id);
+    assertThat(u.applied()).isEqualTo("REFUND_ISSUED");
+    assertThat(r.status).isEqualTo("ISSUED");
+    assertThat(r.providerRef).isEqualTo("PRF1");
+    assertThat(r.lastError).isNull();
+    assertThat(r.updatedAt).isEqualTo(T1);
+    // the same notification again, or a failure after the money went: nothing changes
+    assertThat(repo.applyRefundNotification(r.id.toString(), "PRF1", true, false, null, T1.plusSeconds(60)).orElseThrow().applied()).isEqualTo("RECORDED");
+    assertThat(repo.applyRefundNotification(r.id.toString(), "PRF1", false, true, "late", T1.plusSeconds(60)).orElseThrow().applied()).isEqualTo("RECORDED");
+    assertThat(r.status).isEqualTo("ISSUED");
+    assertThat(r.updatedAt).isEqualTo(T1);
+  }
+
+  @Test
+  void aRefundNotificationFindsTheRefundByTheProvidersReferenceAndNotesAFailureWithoutChangingTheStatus() {
+    RefundEntity r = refund("PENDING", 0);
+    r.providerRef = "PRF2";
+    when(refunds.findFirstByProviderRef("PRF2")).thenReturn(Optional.of(r));
+    var failed = repo.applyRefundNotification("not-one-of-our-ids", "PRF2", false, true, "bank said no", T1).orElseThrow();
+    assertThat(failed.applied()).isEqualTo("REFUND_FAILED_NOTED");
+    assertThat(r.status).isEqualTo("PENDING");
+    assertThat(r.lastError).isEqualTo("Paytm reported the refund failed: bank said no");
+    // a long reason is cut, a missing one leaves the plain note
+    repo.applyRefundNotification(null, " PRF2 ", false, true, "x".repeat(900), T1);
+    assertThat(r.lastError).hasSize(500);
+    repo.applyRefundNotification(null, "PRF2", false, true, " ", T1);
+    assertThat(r.lastError).isEqualTo("Paytm reported the refund failed");
+    // still pending at Paytm: recorded only
+    assertThat(repo.applyRefundNotification(null, "PRF2", false, false, null, T1).orElseThrow().applied()).isEqualTo("RECORDED");
+    assertThat(r.status).isEqualTo("PENDING");
+    // success keeps the reference we already have
+    assertThat(repo.applyRefundNotification(null, "PRF2-other", true, false, null, T1).isEmpty()).isTrue();
+    assertThat(repo.applyRefundNotification(null, "PRF2", true, false, null, T1).orElseThrow().applied()).isEqualTo("REFUND_ISSUED");
+    assertThat(r.providerRef).isEqualTo("PRF2");
+  }
+
+  @Test
+  void aRefundNotificationForARefundWeDoNotHaveChangesNothing() {
+    assertThat(repo.applyRefundNotification(UUID.randomUUID().toString(), "NOPE", true, false, null, T1)).isEmpty();
+    assertThat(repo.applyRefundNotification(null, null, true, false, null, T1)).isEmpty();
+    assertThat(repo.applyRefundNotification(" ", "  ", true, false, null, T1)).isEmpty();
+  }
 }

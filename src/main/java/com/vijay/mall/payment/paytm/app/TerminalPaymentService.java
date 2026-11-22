@@ -258,6 +258,22 @@ public class TerminalPaymentService {
     return view(p);
   }
 
+  /** The id of the card machine payment Paytm calls this order id, or empty when it is not one of ours. */
+  public Optional<UUID> idOfTransaction(String merchantTransactionId) {
+    return payments.findByMerchantTransactionId(merchantTransactionId).map(p -> p.id);
+  }
+
+  /**
+   * Paytm sent a notification about this order id: asks Paytm for the real status now, whatever the notification said, so a forged or
+   * wrong one can change nothing. A finished payment is left alone. Returns the payment id, or empty when the order id is not ours.
+   */
+  public Optional<UUID> recheck(String merchantTransactionId) {
+    Optional<TerminalPaymentEntity> p = payments.findByMerchantTransactionId(merchantTransactionId);
+    if (p.isEmpty()) return Optional.empty();
+    if (cfg.ready() && WATCHED.contains(p.get().status)) checkOne(p.get().id);
+    return Optional.of(p.get().id);
+  }
+
   private void checkNow(UUID id) {
     Instant now = clock.instant();
     UUID claimed = tx.execute(s -> payments.dueById(id, WATCHED, now).map(this::lease).orElse(null));
