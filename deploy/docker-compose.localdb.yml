@@ -1,0 +1,13 @@
+# Local overlay: the api uses the PostgreSQL already running on this computer (the "my-postgres" container on port 5432, database "mall"),
+# the same database the backend uses when run from IntelliJ with deploy/dev.env. So the till, the Paytm machines and all saved settings
+# are the same whichever way the backend is started. The stack's own "db" service still starts but holds nothing in use.
+#   docker compose -f docker-compose.prod.yml -f docker-compose.sandbox.yml -f docker-compose.localdb.yml --env-file dev.env up -d
+# Override the address or login with LOCAL_DB_URL, LOCAL_DB_USER, LOCAL_DB_PASSWORD.
+services:
+  api:
+    environment:
+      DB_URL: ${LOCAL_DB_URL:-jdbc:postgresql://host.docker.internal:5432/mall}
+      DB_USER: ${LOCAL_DB_USER:-mall}
+      DB_PASSWORD: ${LOCAL_DB_PASSWORD:-mall}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
