@@ -1,7 +1,11 @@
 package com.vijay.mall.pos.api;
 
 import com.vijay.mall.common.Page;
+import com.vijay.mall.common.error.ApiException;
 import com.vijay.mall.common.security.CurrentUser;
+import com.vijay.mall.config.RuntimeSettings;
+import com.vijay.mall.config.Settings;
+import com.vijay.mall.pos.app.BillWhatsAppService;
 import com.vijay.mall.pos.app.PosCatalogService;
 import com.vijay.mall.pos.app.PosReportService;
 import com.vijay.mall.pos.app.PosReturnService;
@@ -85,10 +89,10 @@ public class PosController {
   /** The shop settings the till needs, plus whether bills are rounded ({@code NONE} or {@code NEAREST_RUPEE}). */
   public record ShopView(String shopName, String address, String phone, String gstin, String stateCode, String upiId,
                          String invoicePrefix, String receiptFooter, String weighedPrefix, WeighedMode weighedMode,
-                         String promise, String details, String roundOffMode) {
-    static ShopView of(ShopSetting s, String roundOffMode) {
+                         String promise, String details, String roundOffMode, boolean autoPrintPaymentSlip, boolean whatsappBillsEnabled) {
+    static ShopView of(ShopSetting s, String roundOffMode, boolean autoPrintPaymentSlip, boolean whatsappBillsEnabled) {
       return new ShopView(s.shopName(), s.address(), s.phone(), s.gstin(), s.stateCode(), s.upiId(), s.invoicePrefix(),
-          s.receiptFooter(), s.weighedPrefix(), s.weighedMode(), s.promise(), s.details(), roundOffMode);
+          s.receiptFooter(), s.weighedPrefix(), s.weighedMode(), s.promise(), s.details(), roundOffMode, autoPrintPaymentSlip, whatsappBillsEnabled);
     }
   }
 
@@ -138,7 +142,41 @@ public class PosController {
    * {@code roundOffMode} ({@code NONE} or {@code NEAREST_RUPEE}, the gst.roundOff setting).
    */
   @GetMapping("/shop")
-  public ShopView shop() { return ShopView.of(shop.get(), pos.roundOffMode()); }
+  public ShopView shop() {
+    return ShopView.of(shop.get(), pos.roundOffMode(), settings == null || settings.getBool(Settings.PRINT_AUTO_SLIP),
+        settings != null && settings.getBool(Settings.WHATSAPP_BILLS_ENABLED));
+  }
+
+  private RuntimeSettings settings;
+  private BillWhatsAppService whatsapp;
+
+  /** Optional (plain unit tests build the controller without it): the live settings that switch automatic printing and WhatsApp bills. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setSettings(RuntimeSettings settings) { this.settings = settings; }
+
+  /** Optional (plain unit tests build the controller without it): sends bills on WhatsApp. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setWhatsapp(BillWhatsAppService whatsapp) { this.whatsapp = whatsapp; }
+
+  /** Request body to send a bill on WhatsApp: the number to send to (blank = the number on the bill) and whether to send again to a number it already reached. */
+  public record WhatsAppBody(String mobile, Boolean force) {}
+
+  /**
+   * Where the bill's WhatsApp message stands: {@code enabled} (the admin's switch), and {@code status} NONE, PENDING, SENT or FAILED with the
+   * number, the number of tries and the reason for a failure. The facility is sent by itself when the bill has a customer mobile number.
+   */
+  @GetMapping("/sales/{id}/whatsapp")
+  public BillWhatsAppService.Status whatsappStatus(@PathVariable UUID id) {
+    pos.get(id);
+    return whatsapp == null ? new BillWhatsAppService.Status(false, "NONE", null, 0, null, null) : whatsapp.status(id);
+  }
+
+  /** Sends (or sends again) the bill on WhatsApp, to the number given or the one on the bill. Answers 409 WHATSAPP_OFF when the admin has switched it off. */
+  @PostMapping("/sales/{id}/whatsapp")
+  public BillWhatsAppService.Status sendWhatsapp(@PathVariable UUID id, @RequestBody(required = false) WhatsAppBody body) {
+    if (whatsapp == null) throw ApiException.conflict("WHATSAPP_OFF", "Sending bills on WhatsApp is not available", java.util.Map.of());
+    return whatsapp.send(CurrentUser.id(), id, body == null ? null : body.mobile(), body != null && Boolean.TRUE.equals(body.force()));
+  }
 
   /**
    * Resolves a scanned barcode or weighed-scale label to a product, quantity and line price. Answers 404 for an

@@ -180,7 +180,24 @@ public class PurchaseService {
   /** Rs 10 lakh per unit: anything above is a typing mistake */
   public static final long MAX_UNIT_COST = 1_000_000_00L;
   /** The payment modes. */
-  public static final Set<String> MODES = Set.of("CASH", "UPI", "CARD", "BANK", "CHEQUE");
+  public static final Set<String> MODES = Set.of("CASH", "UPI", "CARD", "BANK", "CHEQUE", "NEFT", "RTGS", "IMPS");
+
+  /** Text of the 400 for a bad payment mode. */
+  static final String MODE_HELP = "CASH, UPI, CARD, BANK, CHEQUE, NEFT, RTGS or IMPS";
+
+  private com.vijay.mall.payment.app.MoneyAccountService accounts;
+
+  /** Optional (plain unit tests run without it): checks and defaults the money account of a payment. */
+  @Autowired(required = false)
+  void setAccounts(com.vijay.mall.payment.app.MoneyAccountService accounts) { this.accounts = accounts; }
+
+  /**
+   * The money account a payment of this mode is booked to: see {@code MoneyAccountService.paymentAccount}. A cheque, UPI, NEFT, RTGS or IMPS payment is a debit in
+   * the chosen bank account's ledger; cash goes to the cash ledger.
+   */
+  public java.util.UUID paymentAccount(String mode, java.util.UUID requested, String field) {
+    return accounts == null ? requested : accounts.paymentAccount(mode, requested, field);
+  }
   private static final Pattern HSN = Pattern.compile("^[0-9]{4,8}$");
   private static final int PAYABLE_SUPPLIERS = 200;
 
@@ -408,7 +425,7 @@ public class PurchaseService {
         math.taxablePaise(), math.cgstPaise(), math.sgstPaise(), math.igstPaise(), math.cessPaise(), freight, freightRate, math.freightGstPaise(),
         math.roundOffPaise(), math.totalPaise(), dueDate, pay.paid(), 0, 0, null, AdminOps.fingerprint(in), actor, now, null, null);
     PurchaseRepository.Payment first = pay.paid() == 0 ? null
-        : new PurchaseRepository.Payment(UUID.randomUUID(), id, pay.paid(), pay.mode(), pay.reference(), "", in.moneyAccountId(), now, actor, now);
+        : new PurchaseRepository.Payment(UUID.randomUUID(), id, pay.paid(), pay.mode(), pay.reference(), "", paymentAccount(pay.mode(), in.moneyAccountId(), "moneyAccountId"), now, actor, now);
     repo.insert(header, idemKey, lines, first);
 
     applyToVariants(actor, id, items);
@@ -481,7 +498,7 @@ public class PurchaseService {
     };
     String ref = text(in.paymentRef());
     String mode = text(in.paymentMode()).toUpperCase(Locale.ROOT);
-    if (paid > 0 && !MODES.contains(mode)) throw ApiException.validation("paymentMode", "CASH, UPI, CARD, BANK or CHEQUE");
+    if (paid > 0 && !MODES.contains(mode)) throw ApiException.validation("paymentMode", MODE_HELP);
     return new PaymentPlan(paid, mode, ref);
   }
 
@@ -531,7 +548,7 @@ public class PurchaseService {
 
   private PurchaseView doPay(UUID actor, UUID purchaseId, PaymentInput in) {
     String mode = text(in.mode()).toUpperCase(Locale.ROOT);
-    if (!MODES.contains(mode)) throw ApiException.validation("mode", "CASH, UPI, CARD, BANK or CHEQUE");
+    if (!MODES.contains(mode)) throw ApiException.validation("mode", MODE_HELP);
     String reference = text(in.reference());
     String note = text(in.note());
     var now = clock.instant();
@@ -544,7 +561,7 @@ public class PurchaseService {
       throw ApiException.unprocessable("PAYMENT_EXCEEDS_DUE", "The payment is more than the amount due",
           Map.of("fields", Map.of("amountPaise", "at most " + h.duePaise()), "duePaise", h.duePaise()));
     }
-    repo.insertPayment(new PurchaseRepository.Payment(UUID.randomUUID(), purchaseId, in.amountPaise(), mode, reference, note, in.moneyAccountId(),
+    repo.insertPayment(new PurchaseRepository.Payment(UUID.randomUUID(), purchaseId, in.amountPaise(), mode, reference, note, paymentAccount(mode, in.moneyAccountId(), "moneyAccountId"),
         in.paidAt() == null ? now : in.paidAt(), actor, now));
     repo.addPaid(purchaseId, in.amountPaise());
     audit.log(actor, "PURCHASE_PAYMENT", "purchase", purchaseId, mode + " " + in.amountPaise() + " " + reference);

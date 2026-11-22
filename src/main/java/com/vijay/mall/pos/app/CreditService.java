@@ -85,6 +85,12 @@ public class CreditService {
   private void changed(UUID customerId, String reason, long delta) { if (live != null) live.credit(customerId, reason, delta); }
 
   /** Creates the service. */
+  private com.vijay.mall.payment.app.MoneyAccountService accounts;
+
+  /** Optional (plain unit tests run without it): tags each repayment line with the money account it was received in. */
+  @Autowired(required = false)
+  void setAccounts(com.vijay.mall.payment.app.MoneyAccountService accounts) { this.accounts = accounts; }
+
   public CreditService(CreditRepository credit, UserRepository users, InvoiceCounterRepository counters, ShopService shop,
                        AuditService audit, TransactionTemplate tx, Clock clock) {
     this.credit = credit;
@@ -240,7 +246,8 @@ public class CreditService {
     if (payments == null || payments.isEmpty()) throw ApiException.validation("payments", "enter how the customer is paying");
     List<CreditRepository.Line> parts = PayModes.normalize(payments, false, "payments").stream().map(p -> {
       if (p.amountPaise() <= 0) throw ApiException.validation("payments", "payment amounts must be positive");
-      return new CreditRepository.Line(p.mode(), p.amountPaise(), p.reference());
+      return new CreditRepository.Line(p.mode(), p.amountPaise(), p.reference(),
+          accounts == null ? p.moneyAccountId() : accounts.counterAccount(p.mode(), p.moneyAccountId(), "payments", false));
     }).toList();
     long total = parts.stream().mapToLong(CreditRepository.Line::amountPaise).sum();
     String text = noteOf(note);

@@ -195,6 +195,55 @@ public class MoneyAccountService {
     return e;
   }
 
+  /**
+   * Posts a movement for another module (an expense, say) under that module's own source, so it shows in the account's book. The same
+   * source posted twice is stored once. The caller has checked the amount; the account must exist.
+   * @param sourceType what created it, such as EXPENSE
+   * @param sourceId the id of that record, as text
+   */
+  @Transactional
+  public void postFromSource(UUID actor, UUID accountId, String direction, long amountPaise, Instant at, String note, String sourceType, String sourceId) {
+    get(accountId);
+    Instant now = clock.instant();
+    repo.insertEntry(new MoneyAccountRepository.Entry(UUID.randomUUID(), accountId, at == null ? now : at, direction, amountPaise, sourceType, sourceId,
+        note == null ? "" : note, actor), now);
+  }
+
+  /** Modes of payment that need no bank account: they move the cash drawer. */
+  private static final String CASH_MODE = "CASH";
+  /** The payment mode of a purchase paid with a debit note's credit: no money moves. */
+  private static final String CREDIT_NOTE_MODE = "CREDIT_NOTE";
+
+  /**
+   * The account a payment to, or a receipt from, a supplier goes through. CASH goes through a cash account (the requested one, else the first
+   * active cash account); a debit-note payment through none; every other mode (UPI, CARD, BANK, CHEQUE, NEFT, RTGS, IMPS) through an active BANK account:
+   * the requested one, else the only active bank account. With several bank accounts the caller must say which; with none the payment stays unassigned
+   * (null), as before bank accounts existed.
+   *
+   * @param field the request field named in an error, such as {@code moneyAccountId}
+   * @throws ApiException 400 on {@code field} when the account is unknown, switched off, of the wrong kind, or when a choice among bank accounts is needed
+   */
+  public UUID paymentAccount(String mode, UUID requested, String field) {
+    if (CREDIT_NOTE_MODE.equals(mode)) {
+      if (requested != null) throw ApiException.validation(field, "a debit note payment has no money account");
+      return null;
+    }
+    boolean cash = CASH_MODE.equals(mode);
+    String kind = cash ? "CASH" : "BANK";
+    if (requested != null) {
+      Account a = repo.find(requested).orElseThrow(() -> ApiException.validation(field, "no such money account"));
+      if (!a.active()) throw ApiException.validation(field, "this money account is switched off");
+      if (!kind.equals(a.kind())) throw ApiException.validation(field, cash ? "cash is paid from a cash account" : mode + " is paid from a bank account");
+      return a.id();
+    }
+    List<Account> options = repo.activeForKinds(List.of(kind));
+    if (options.size() == 1 || (cash && !options.isEmpty())) return options.getFirst().id();
+    if (options.size() > 1 && settings.getBool(Settings.BANK_REQUIRE_ACCOUNT)) {
+      throw ApiException.validation(field, "choose the bank account: more than one is active");
+    }
+    return null;
+  }
+
   /** A hand-entered movement by id (used to answer a repeated request). */
   public Optional<MoneyAccountRepository.Entry> entry(UUID id) { return repo.findEntry(id); }
 

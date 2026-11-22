@@ -134,7 +134,7 @@ class SupplierCreditServiceTest {
               .containsEntry("mode", "CREDIT_NOTE is not allowed for refunds");
         });
     assertThatThrownBy(() -> service.refund(actor, "k", supplierId, new SupplierCreditService.RefundInput(1, "BARTER", null, null, null)))
-        .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).isEqualTo("must be CASH, UPI, CARD, BANK or CHEQUE"));
+        .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).isEqualTo("must be CASH, UPI, CARD, BANK, CHEQUE, NEFT, RTGS or IMPS"));
   }
 
   @Test

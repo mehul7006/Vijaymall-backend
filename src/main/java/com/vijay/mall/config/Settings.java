@@ -25,7 +25,7 @@ public final class Settings {
   public enum Group {
     PAYMENT("Online payment"), PUSH("Push notifications"), SMS("SMS login codes"), EMAIL("E-mail login codes"),
     PAYTM("Paytm card machine"), LOGGING("Logging"), CACHE("Caching"), DELIVERY("Delivery"), COUNTER("Counter rules"), GST("GST and bills"), INVENTORY("Stock and lots"), SECURITY("Security"),
-    COUPONS("Coupons and returns"), BARCODE("Barcodes and labels");
+    COUPONS("Coupons and returns"), BARCODE("Barcodes and labels"), WHATSAPP("WhatsApp bills");
 
     /** The heading shown to the admin. */
     public final String label;
@@ -137,6 +137,9 @@ public final class Settings {
   public static final Def PAYMENT_GATEWAY_ACCOUNT = text("payment.gatewayAccountId", Group.PAYMENT, "Account for online payments",
       "Id of the money account online payments are received in. Blank = the active gateway account named after the provider (for example razorpay).",
       "app.payment.gateway-account-id", "", 40);
+  /** Whether a bank payment must name its bank account when the shop has more than one. */
+  public static final Def BANK_REQUIRE_ACCOUNT = flag("bank.requireAccount", Group.PAYMENT, "Choose the bank account on every bank payment",
+      "On: a cheque, NEFT, RTGS, IMPS, UPI or card payment to a supplier must say which bank account it is paid from when the shop has more than one, so the right bank ledger is debited. Off: an unchosen payment is left unassigned.", "app.bank.require-account", "true");
   /** Which configured gateway customers pay with (blank = the server's configured one). Several gateways may be set up at once. */
   public static final Def ONLINE_PROVIDER = text("payment.onlineProvider", Group.PAYMENT, "Gateway used for online orders",
       "Provider code of the gateway the customer app uses, for example razorpay. Blank = the server's default. Every set-up gateway keeps receiving webhooks.",
@@ -261,6 +264,37 @@ public final class Settings {
       "manual = the cashier completes the payment on the machine and types the approval code. A brand adapter name is added here when it is built.",
       "app.pos.terminal-provider", "manual", 40);
 
+  /** Whether the till prints the payment slip by itself when a payment succeeds. */
+  public static final Def PRINT_AUTO_SLIP = flag("print.autoPaymentSlip", Group.COUNTER, "Print the payment slip automatically",
+      "On: the till sends the bill to the printer as soon as the payment succeeds (cash, UPI, card or card machine). Off: the cashier presses Print.",
+      "app.pos.auto-print-slip", "true");
+
+  // ---- WhatsApp bills
+  /** Master switch for sending the bill on WhatsApp. */
+  public static final Def WHATSAPP_BILLS_ENABLED = flag("whatsapp.billsEnabled", Group.WHATSAPP, "Send bills on WhatsApp",
+      "On: when a counter bill has a customer mobile number, the bill is sent to that number on WhatsApp by itself. Off: nothing is sent. "
+          + "Needs the WhatsApp details below.", "app.whatsapp.bills-enabled", "false");
+  /** Phone number id of the WhatsApp Business number (Meta Cloud API). */
+  public static final Def WHATSAPP_PHONE_NUMBER_ID = text("whatsapp.phoneNumberId", Group.WHATSAPP, "WhatsApp phone number id",
+      "From Meta for Developers > your app > WhatsApp > API setup (a long number, not the phone number itself).", "app.whatsapp.phone-number-id", "", 40);
+  /** Access token of the WhatsApp Cloud API (encrypted). */
+  public static final Def WHATSAPP_ACCESS_TOKEN = secret("whatsapp.accessToken", Group.WHATSAPP, "WhatsApp access token",
+      "A permanent token of a system user. Leave blank to keep the saved one.", "app.whatsapp.access-token", 600);
+  /** Name of the approved message template. */
+  public static final Def WHATSAPP_TEMPLATE = text("whatsapp.template", Group.WHATSAPP, "WhatsApp template name",
+      "An approved UTILITY template with four body values in this order: {{1}} shop name, {{2}} bill number, {{3}} amount (for example Rs 250.00), "
+          + "{{4}} link to the bill.", "app.whatsapp.template", "", 100);
+  /** Language code of the template. */
+  public static final Def WHATSAPP_LANGUAGE = text("whatsapp.language", Group.WHATSAPP, "WhatsApp template language",
+      "The language code the template was approved in, such as en or gu.", "app.whatsapp.language", "en", 10);
+  /** Public address of this server, used in the bill link. */
+  public static final Def WHATSAPP_PUBLIC_BASE_URL = text("whatsapp.publicBaseUrl", Group.WHATSAPP, "Public address of the shop server",
+      "The https address customers can open, for example https://api.vijaysupermall.in. The bill link in the message starts with it.",
+      "app.whatsapp.public-base-url", "", 300);
+  /** Address of the WhatsApp Cloud API (changed only for testing). */
+  public static final Def WHATSAPP_API_BASE_URL = text("whatsapp.apiBaseUrl", Group.WHATSAPP, "WhatsApp API address (optional)",
+      "Leave blank for the standard address. Must start with https://.", "app.whatsapp.api-base-url", "", 300);
+
   // ---- GST and bills
   /** Whether counter bill totals are rounded to the nearest rupee. */
   public static final Def GST_ROUND_OFF = choice("gst.roundOff", Group.GST, "Round counter bills", "NEAREST_RUPEE rounds the bill total to the "
@@ -339,7 +373,9 @@ public final class Settings {
       PAYTM_ENABLED, PAYTM_ENVIRONMENT, PAYTM_BASE_URL, PAYTM_MID, PAYTM_MERCHANT_KEY, PAYTM_CHANNEL_ID, PAYTM_POLL_SECONDS,
       PAYTM_WAIT_SECONDS, PAYTM_AUTO_ACCEPT, PAYTM_PAYMENT_MODE, PAYTM_TIMEOUT_CONFIG, PAYTM_SETTLEMENT_ENABLED, PAYTM_SETTLEMENT_AUTH,
       PAYTM_SETTLEMENT_TOKEN, PAYTM_SETTLEMENT_CLIENT_ID, PAYTM_SETTLEMENT_BASE_URL, PAYTM_SETTLEMENT_SYNC_DAYS,
-      PAYMENT_GATEWAY_ACCOUNT, ONLINE_PROVIDER, SETTLEMENT_DAYS, POS_DEFAULT_ACCOUNT_CASH, POS_DEFAULT_ACCOUNT_UPI, POS_DEFAULT_ACCOUNT_CARD, POS_TERMINAL_PROVIDER,
+      BANK_REQUIRE_ACCOUNT, PAYMENT_GATEWAY_ACCOUNT, ONLINE_PROVIDER, SETTLEMENT_DAYS, POS_DEFAULT_ACCOUNT_CASH, POS_DEFAULT_ACCOUNT_UPI, POS_DEFAULT_ACCOUNT_CARD, POS_TERMINAL_PROVIDER,
+      PRINT_AUTO_SLIP, WHATSAPP_BILLS_ENABLED, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_ACCESS_TOKEN, WHATSAPP_TEMPLATE, WHATSAPP_LANGUAGE,
+      WHATSAPP_PUBLIC_BASE_URL, WHATSAPP_API_BASE_URL,
       FCM_SERVICE_ACCOUNT, SMS_CHANNEL, SMS_HTTP_URL, SMS_HTTP_METHOD, SMS_HTTP_HEADERS, SMS_HTTP_BODY, SMS_SENDER_ID, SMS_DLT_TEMPLATE_ID,
       SMS_MESSAGE, OTP_CHANNEL, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, OTP_FROM, LOG_LEVEL_APP, LOG_LEVEL_ROOT, LOG_LEVEL_SQL,
       LOG_RETENTION_DAYS, DELIVERY_FEE, DELIVERY_FREE_ABOVE, POS_CASHIER_RETURN_DAYS, POS_CASHIER_DISCOUNT_PERCENT, POS_REQUIRE_OPEN_SHIFT,

@@ -165,7 +165,7 @@ public class SupplierCreditService {
   private RefundView doRefund(UUID actor, UUID supplierId, RefundInput in) {
     String mode = text(in.mode()).toUpperCase(Locale.ROOT);
     if (CREDIT_NOTE.equals(mode)) throw ApiException.validation("mode", "CREDIT_NOTE is not allowed for refunds");
-    if (!PurchaseService.MODES.contains(mode)) throw ApiException.validation("mode", "must be CASH, UPI, CARD, BANK or CHEQUE");
+    if (!PurchaseService.MODES.contains(mode)) throw ApiException.validation("mode", "must be " + PurchaseService.MODE_HELP);
     Instant now = clock.instant();
     if (in.receivedAt() != null && in.receivedAt().isAfter(now.plus(10, ChronoUnit.MINUTES))) throw ApiException.validation("receivedAt", "cannot be in the future");
     if (!repo.lockSupplier(supplierId)) throw ApiException.notFound("Supplier");
@@ -182,7 +182,7 @@ public class SupplierCreditService {
       useCredit(d.id(), take);
       left -= take;
     }
-    Refund f = new Refund(UUID.randomUUID(), supplierId, in.amountPaise(), mode, text(in.reference()), in.moneyAccountId(),
+    Refund f = new Refund(UUID.randomUUID(), supplierId, in.amountPaise(), mode, text(in.reference()), purchases.paymentAccount(mode, in.moneyAccountId(), "moneyAccountId"),
         in.receivedAt() == null ? now : in.receivedAt(), actor, now);
     repo.insertRefund(f);
     audit.log(actor, "SUPPLIER_REFUND", "supplier", supplierId, mode + " " + in.amountPaise() + " " + f.reference());

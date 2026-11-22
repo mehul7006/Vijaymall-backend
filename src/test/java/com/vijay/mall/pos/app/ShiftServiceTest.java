@@ -40,7 +40,7 @@ class ShiftServiceTest {
   void setUp() {
     shifts = mock(PosShiftRepository.class);
     report = mock(PosReportRepository.class);
-    service = new ShiftService(shifts, report, mock(AuditService.class), Clock.fixed(NOW, ZoneOffset.UTC));
+    service = new ShiftService(shifts, report, mock(com.vijay.mall.pos.infra.DayCloseRepository.class), mock(AuditService.class), Clock.fixed(NOW, ZoneOffset.UTC));
     when(shifts.open(cashier)).thenReturn(Optional.of(open));
     when(shifts.find(shiftId)).thenReturn(Optional.of(open));
     // 30000 cash in, 5000 cash refunded, 2000 cash repayments: 100000 + 30000 - 5000 + 2000 = 127000

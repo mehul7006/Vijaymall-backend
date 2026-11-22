@@ -280,7 +280,8 @@ class PurchasingV2IT extends IntegrationTestBase {
         .isEqualTo(HttpStatus.BAD_REQUEST);
     assertThat(status(pay(UUID.randomUUID(), 10, "CASH", key()))).isEqualTo(HttpStatus.NOT_FOUND);
 
-    UUID account = UUID.randomUUID();
+    String accountName = "Cheque bank " + UUID.randomUUID().toString().substring(0, 8);
+    UUID account = UUID.fromString((String) post("/api/v1/admin/money-accounts", admin(), Map.of("name", accountName, "kind", "BANK")).getBody().get("id"));
     var last = call(HttpMethod.POST, P + "/" + id + "/payments", admin(),
         Map.of("amountPaise", 6000, "mode", "CHEQUE", "reference", "000123", "note", "final", "moneyAccountId", account.toString(),
             "paidAt", java.time.Instant.now().minusSeconds(3600).toString()), key());
