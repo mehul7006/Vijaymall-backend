@@ -83,10 +83,16 @@ class ExpenseIT extends IntegrationTestBase {
     assertThat(post("/api/v1/admin/money-accounts/" + cash.get("id") + "/deactivate", admin, Map.of()).getStatusCode()).isEqualTo(HttpStatus.OK);
   }
 
-  @Test void onlyCashOrBankAccountsAndActiveHeadsAreAccepted() {
+  @Test void anyActiveAccountButOnlyActiveHeadsAreAccepted() {
     String admin = adminToken();
-    Map gateway = newAccount(admin, "GATEWAY");
     var head = post("/api/v1/admin/expense-heads", admin, Map.of("name", uniq("Misc"))).getBody();
+    // a gateway, UPI or card machine account can pay too, and its balance drops
+    Map gateway = newAccount(admin, "GATEWAY");
+    var paid = post("/api/v1/admin/expenses", admin, Map.of("headId", head.get("id"), "amountPaise", 100, "moneyAccountId", gateway.get("id")));
+    assertThat(paid.getStatusCode()).as(String.valueOf(paid.getBody())).isEqualTo(HttpStatus.CREATED);
+    assertThat(balanceAfter(admin, gateway.get("id"))).isEqualTo(-100);
+    assertThat(post("/api/v1/admin/money-accounts/" + gateway.get("id") + "/deactivate", admin, Map.of()).getStatusCode()).isEqualTo(HttpStatus.OK);
+    // a switched-off account is refused
     assertThat(post("/api/v1/admin/expenses", admin, Map.of("headId", head.get("id"), "amountPaise", 100, "moneyAccountId", gateway.get("id"))).getStatusCode())
         .isEqualTo(HttpStatus.BAD_REQUEST);
     Map bank = newAccount(admin, "BANK");

@@ -23,14 +23,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Other expenses of the shop (rent, electricity, salary...). Each one is paid from a CASH or BANK money account and lowers that account's
+ * Other expenses of the shop (rent, electricity, salary...). Each one is paid from any active money account the admin picks (cash drawer, bank, UPI, card machine
+ * or online gateway) and lowers that account's
  * balance at once: the matching OUT entry is what the account's book and balance are built from. Cancelling an expense puts the money back
  * with an IN entry; nothing is deleted.
  */
 @Service
 public class ExpenseService {
   /** Kinds of money account an expense can be paid from. */
-  public static final Set<String> PAYING_KINDS = Set.of("CASH", "BANK");
+  public static final Set<String> PAYING_KINDS = Set.of("CASH", "BANK", "UPI", "CARD_TERMINAL", "GATEWAY");
   /** Source type of the OUT entry an expense posts. */
   public static final String SOURCE = "EXPENSE";
   /** Source type of the IN entry a cancelled expense posts. */
@@ -124,7 +125,7 @@ public class ExpenseService {
     if (!head.active()) throw ApiException.validation("headId", "this expense head is switched off");
     Account acc = accounts.get(in.moneyAccountId());
     if (!acc.active()) throw ApiException.validation("moneyAccountId", "this money account is switched off");
-    if (!PAYING_KINDS.contains(acc.kind())) throw ApiException.validation("moneyAccountId", "pay an expense from the cash drawer or a bank account");
+    if (!PAYING_KINDS.contains(acc.kind())) throw ApiException.validation("moneyAccountId", "pay an expense from cash, a bank, a UPI, a card machine or an online-payment account");
 
     UUID id = UUID.randomUUID();
     Instant paidAt = in.paidAt() == null ? now : in.paidAt();

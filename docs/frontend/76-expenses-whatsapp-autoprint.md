@@ -18,7 +18,7 @@ Add an **Expenses** entry beside Purchases and the money screens. It lists expen
 | `GET /api/v1/admin/expense-heads?activeOnly=true` | Head picker (array of `{id, name, active}`). Seeded: Rent, Electricity, Salary, Transport, Repairs, Tea and refreshments, Other. `activeOnly=false` (default) for the manage screen. |
 | `POST /api/v1/admin/expense-heads` `{name}` | "Add head" (for example Packing material). `409 DUPLICATE_HEAD_NAME` if it exists. |
 | `PUT /api/v1/admin/expense-heads/{id}` `{name?, active?}` | Rename or switch off. A switched-off head is no longer offered; old expenses keep it. |
-| `GET /api/v1/admin/money-accounts?active=true` | "Paid from" picker. Offer only `kind` `CASH` and `BANK`. |
+| `GET /api/v1/admin/money-accounts?active=true` | "Paid from" picker. Offer every active account: `CASH`, `BANK`, `UPI`, `CARD_TERMINAL`, `GATEWAY`. |
 | `POST /api/v1/admin/expenses` | Save an expense. Send an `Idempotency-Key` so a double tap pays once. |
 | `GET /api/v1/admin/expenses?headId&moneyAccountId&from&to&includeCancelled&page&size` | List, newest first. Also returns `totalPaise` and `byHead[]` for the same filter (use for the summary strip). `from`/`to` are days, both included. |
 | `GET /api/v1/admin/expenses/{id}` | One expense. |
@@ -26,9 +26,9 @@ Add an **Expenses** entry beside Purchases and the money screens. It lists expen
 
 **Add body:** `{ "headId": "...", "amountPaise": 250000, "moneyAccountId": "...", "paidAt": "2026-11-21T10:00:00Z" (optional, default now), "paidTo": "Landlord" (optional, 100), "reference": "" (100), "note": "" (200) }`
 
-**Balance rule (automatic, server side):** the amount leaves the chosen account at once. A CASH account is the cash in hand; a BANK account is that bank's balance. Both show it in `GET /admin/money-accounts/{id}/book` as a line with `sourceType` `EXPENSE` (OUT), and a cancel as `EXPENSE_VOID` (IN). The app does not compute balances: after saving, refetch the account or book.
+**Balance rule (automatic, server side):** the amount leaves the chosen account at once. A CASH account is the cash in hand, a BANK account that bank's balance, a UPI, card machine or gateway account the money held there. All show it in `GET /admin/money-accounts/{id}/book` as a line with `sourceType` `EXPENSE` (OUT), and a cancel as `EXPENSE_VOID` (IN). The app does not compute balances: after saving, refetch the account or book.
 
-Errors (`400`, `details.fields` names the field): `headId` unknown or switched off, `amountPaise` not 1 to 10 crore rupees, `moneyAccountId` switched off or not CASH/BANK, `paidAt` more than a day ahead, text too long.
+Errors (`400`, `details.fields` names the field): `headId` unknown or switched off, `amountPaise` not 1 to 10 crore rupees, `moneyAccountId` switched off, `paidAt` more than a day ahead, text too long.
 
 ## 3. WhatsApp bills (admin can switch on and off)
 

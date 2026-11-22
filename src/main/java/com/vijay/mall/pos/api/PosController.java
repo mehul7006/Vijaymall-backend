@@ -89,10 +89,12 @@ public class PosController {
   /** The shop settings the till needs, plus whether bills are rounded ({@code NONE} or {@code NEAREST_RUPEE}). */
   public record ShopView(String shopName, String address, String phone, String gstin, String stateCode, String upiId,
                          String invoicePrefix, String receiptFooter, String weighedPrefix, WeighedMode weighedMode,
-                         String promise, String details, String roundOffMode, boolean autoPrintPaymentSlip, boolean whatsappBillsEnabled) {
-    static ShopView of(ShopSetting s, String roundOffMode, boolean autoPrintPaymentSlip, boolean whatsappBillsEnabled) {
+                         String promise, String details, String roundOffMode, boolean autoPrintPaymentSlip, boolean whatsappBillsEnabled,
+                         boolean bankRequireAccount) {
+    static ShopView of(ShopSetting s, String roundOffMode, boolean autoPrintPaymentSlip, boolean whatsappBillsEnabled, boolean bankRequireAccount) {
       return new ShopView(s.shopName(), s.address(), s.phone(), s.gstin(), s.stateCode(), s.upiId(), s.invoicePrefix(),
-          s.receiptFooter(), s.weighedPrefix(), s.weighedMode(), s.promise(), s.details(), roundOffMode, autoPrintPaymentSlip, whatsappBillsEnabled);
+          s.receiptFooter(), s.weighedPrefix(), s.weighedMode(), s.promise(), s.details(), roundOffMode, autoPrintPaymentSlip, whatsappBillsEnabled,
+          bankRequireAccount);
     }
   }
 
@@ -144,7 +146,7 @@ public class PosController {
   @GetMapping("/shop")
   public ShopView shop() {
     return ShopView.of(shop.get(), pos.roundOffMode(), settings == null || settings.getBool(Settings.PRINT_AUTO_SLIP),
-        settings != null && settings.getBool(Settings.WHATSAPP_BILLS_ENABLED));
+        settings != null && settings.getBool(Settings.WHATSAPP_BILLS_ENABLED), settings == null || settings.getBool(Settings.BANK_REQUIRE_ACCOUNT));
   }
 
   private RuntimeSettings settings;

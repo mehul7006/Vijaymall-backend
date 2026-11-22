@@ -22,8 +22,9 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Cash control for the counter. A cashier opens a shift with the float already in the drawer and closes it with the
  * cash counted. Expected cash = float + cash received for bills - cash refunded + cash taken as credit repayments, all
- * by that cashier since the shift opened, - cash expenses and supplier payments paid from a cash account + cash hand-added to a cash account
- * (those three belong to the shop, whoever entered them). The difference is stored, so a missing or extra amount is never lost.
+ * by that cashier since the shift opened, - cash expenses and supplier payments paid from a cash account + cash refunds from suppliers and cash
+ * hand-added to a cash account. Those shop movements count in the shift of whoever entered them, or in the earliest open shift when that person
+ * has none open, so with two drawers open each is counted once. The difference is stored, so a missing or extra amount is never lost.
  * A new day starts from the last closing, from zero or from a typed amount, with an addition or a deduction on top; the choice is kept on the shift.
  */
 @Service
@@ -47,7 +48,7 @@ public class ShiftService {
    * @param mode CARRY_FORWARD (start from the last closing), ZERO, or CUSTOM (start from {@code amountPaise}); null = old style: CUSTOM, no note needed
    * @param amountPaise the typed amount (CUSTOM only)
    * @param adjustmentPaise an addition (positive) or a deduction (negative) on top of the starting amount; null = none
-   * @param note why the opening cash differs from the last closing (required when it does, except in the old style)
+   * @param note the reason for the opening cash: required for CUSTOM (another amount), optional for CARRY_FORWARD and ZERO, not asked in the old style
    */
   public record OpenRequest(String mode, long amountPaise, Long adjustmentPaise, String note) {}
 
@@ -71,11 +72,58 @@ public class ShiftService {
 
   /** Cash that should be in the drawer for this cashier from the shift's start until {@code to}. */
   private long expectedCash(Shift s, Instant to) {
-    Map<String, Long> paid = report.paidByMode(s.openedAt(), to, s.cashierId());
-    Map<String, Long> refunded = report.refundedByMode(s.openedAt(), to, s.cashierId());
-    Map<String, Long> recovered = report.creditRecoveredByMode(s.openedAt(), to, s.cashierId());
-    return s.openingFloatPaise() + paid.getOrDefault("CASH", 0L) - refunded.getOrDefault("CASH", 0L)
-        + recovered.getOrDefault("CASH", 0L) - day.drawerCashOut(s.openedAt(), to) + day.drawerOtherCashIn(s.openedAt(), to);
+    return expectedCash(s.id(), s.cashierId(), s.openedAt(), s.openingFloatPaise(), to);
+  }
+
+  /**
+   * Cash that should be in a shift's drawer at {@code to}: the opening, the cashier's own cash bills, refunds and repayments, and the shop's cash
+   * expenses, supplier payments and refunds and hand-entered movements that belong to this shift (each to one shift only, so two open drawers never
+   * both count the same expense).
+   */
+  public long expectedCash(UUID shiftId, UUID cashierId, Instant openedAt, long openingPaise, Instant to) {
+    return summary(shiftId, cashierId, openedAt, openingPaise, null, to).expectedCashPaise();
+  }
+
+  /**
+   * What happened in a shift, for the close-shift screen. Takings by how the customer paid ({@code salesByMode}: CASH, UPI, CARD, CREDIT = sold on
+   * credit), credit repayments by mode, and the cash drawer worked out step by step:
+   * {@code expectedCashPaise} = opening + cash sales - cash refunds + cash repayments - cash expenses - cash supplier payments - other cash out
+   * + supplier refunds in cash + other cash in.
+   */
+  public record ShiftSummary(UUID shiftId, Instant openedAt, Instant until, boolean open, long bills, long billsTotalPaise, Map<String, Long> salesByMode,
+                             Map<String, Long> repaymentsByMode, Map<String, Long> refundsByMode, long openingPaise, long cashSalesPaise,
+                             long cashRefundsPaise, long cashRepaymentsPaise, long cashExpensesPaise, long cashSupplierPaymentsPaise, long otherCashOutPaise,
+                             long cashSupplierRefundsPaise, long otherCashInPaise, long expectedCashPaise) {}
+
+  private ShiftSummary summary(UUID shiftId, UUID cashierId, Instant openedAt, long openingPaise, Instant closedAt, Instant to) {
+    Map<String, Long> paid = report.paidByMode(openedAt, to, cashierId);
+    Map<String, Long> refunded = report.refundedByMode(openedAt, to, cashierId);
+    Map<String, Long> recovered = report.creditRecoveredByMode(openedAt, to, cashierId);
+    DayCloseRepository.DrawerMoves moves = day.drawerMoves(shiftId, cashierId, openedAt, to);
+    if (moves == null) moves = new DayCloseRepository.DrawerMoves(0, 0, 0, 0, 0);
+    DayCloseRepository.BillCount bills = day.bills(cashierId, openedAt, to);
+    if (bills == null) bills = new DayCloseRepository.BillCount(0, 0);
+    long cashSales = paid.getOrDefault("CASH", 0L);
+    long cashRefunds = refunded.getOrDefault("CASH", 0L);
+    long cashRepay = recovered.getOrDefault("CASH", 0L);
+    long expected = openingPaise + cashSales - cashRefunds + cashRepay - moves.outPaise() + moves.inPaise();
+    return new ShiftSummary(shiftId, openedAt, closedAt == null ? to : closedAt, closedAt == null, bills.bills(), bills.totalPaise(),
+        new java.util.TreeMap<>(paid), new java.util.TreeMap<>(recovered), new java.util.TreeMap<>(refunded), openingPaise, cashSales, cashRefunds,
+        cashRepay, moves.expensesPaise(), moves.supplierPaymentsPaise(), moves.otherOutPaise(), moves.supplierRefundsPaise(), moves.otherInPaise(), expected);
+  }
+
+  /**
+   * The summary of a shift: the caller's open shift when {@code shiftId} is null, else that shift (a cashier sees only their own; an admin any).
+   * A closed shift is summed up to its closing time.
+   * @throws ApiException 404 when there is no such (own) shift
+   */
+  @Transactional(readOnly = true)
+  public ShiftSummary summary(UUID caller, boolean admin, UUID shiftId) {
+    Shift s = shiftId == null
+        ? shifts.open(caller).orElseThrow(() -> ApiException.notFound("Open shift"))
+        : shifts.find(shiftId).filter(x -> admin || x.cashierId().equals(caller)).orElseThrow(() -> ApiException.notFound("Shift"));
+    Instant to = s.open() ? clock.instant().plusSeconds(1) : s.closedAt();
+    return summary(s.id(), s.cashierId(), s.openedAt(), s.openingFloatPaise(), s.closedAt(), to);
   }
 
   private ShiftView view(Shift s) {
@@ -107,8 +155,8 @@ public class ShiftService {
   /**
    * Opens a shift, starting the day's cash from the last closing, from zero or from a typed amount, plus or minus an adjustment.
    *
-   * @throws ApiException 400 on a bad mode, a negative amount or a result below zero; 409 {@code SHIFT_ALREADY_OPEN}; 422 {@code OPENING_NEEDS_NOTE} when the
-   *     opening cash is not the last closing and no reason is given
+   * @throws ApiException 400 on a bad mode, a negative amount or a result below zero; 409 {@code SHIFT_ALREADY_OPEN}; 422 {@code OPENING_NEEDS_NOTE} when
+   *     the cashier types another amount (CUSTOM) without a reason; carrying forward or starting from zero never needs one
    */
   @Transactional
   public ShiftView open(UUID cashierId, OpenRequest r) {
@@ -132,9 +180,16 @@ public class ShiftService {
     long opening = base + adjustment;
     if (opening < 0) throw ApiException.validation("adjustmentPaise", "the deduction is more than the starting amount");
     Long previous = last.map(LastClosing::countedCashPaise).orElse(null);
-    if (!legacy && previous != null && opening != previous && note.isEmpty()) {
-      throw ApiException.unprocessable("OPENING_NEEDS_NOTE", "The drawer starts at Rs " + Money.plain(opening) + " but the last closing was Rs "
-          + Money.plain(previous) + ": write the reason", Map.of("previousClosingPaise", previous, "openingPaise", opening));
+    // Only a typed amount ("another amount") must say why; continuing from the last closing or from zero, with or without an
+    // addition or deduction, needs no reason (one may still be given).
+    if (!legacy && "CUSTOM".equals(mode) && note.isEmpty()) {
+      Map<String, Object> details = new java.util.HashMap<>();
+      details.put("openingPaise", opening);
+      if (previous != null) details.put("previousClosingPaise", previous);
+      throw ApiException.unprocessable("OPENING_NEEDS_NOTE", previous == null
+          ? "The drawer starts at Rs " + Money.plain(opening) + ": write the reason for this amount"
+          : "The drawer starts at Rs " + Money.plain(opening) + " but the last closing was Rs " + Money.plain(previous) + ": write the reason",
+          details);
     }
     try {
       Shift s = shifts.insert(cashierId, opening, clock.instant());

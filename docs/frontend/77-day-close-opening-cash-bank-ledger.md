@@ -26,7 +26,7 @@ Open-shift screen (`POST /pos/shifts/open`) now asks how the day's cash starts.
 ```
 The server opens the drawer at `start + adjustment` and keeps the choice. `openingFloatPaise` is only the typed amount for `CUSTOM` (send 0 otherwise). Resulting amount below 0 is `400` on `adjustmentPaise`.
 
-**Reason rule.** When the final opening amount is not the last closing, a `note` (max 200) is required: `422 OPENING_NEEDS_NOTE` with `details.previousClosingPaise` and `details.openingPaise`. Show a note field and send again. Not needed when carrying forward unchanged, or on the very first shift.
+**Reason rule.** A `note` (max 200) is required only for `CUSTOM` (another amount), even on the very first shift: `422 OPENING_NEEDS_NOTE` with `details.openingPaise` (and `details.previousClosingPaise` when there is an earlier closing). `CARRY_FORWARD` and `ZERO` never need a note, with or without an addition or deduction; a note may still be sent.
 
 Old body `{ "openingFloatPaise": 100000 }` still works exactly as before (CUSTOM, no note).
 
@@ -76,7 +76,7 @@ Each bank account and the cash drawer is a **money account**; its ledger is `GET
 | Counter UPI or card sale | the account on the payment line | IN, `COUNTER_PAYMENT` |
 | Paytm or Razorpay payments | the machine or gateway account, then the bank when the payout settles | IN `COUNTER_PAYMENT` or `ONLINE_PAYMENT`, then `SETTLEMENT` into the bank |
 | Customer repays credit | the account on the repayment line (new) | IN, `CREDIT_REPAYMENT` |
-| Expense | the chosen CASH or BANK account | OUT, `EXPENSE` |
+| Expense | the chosen money account (any kind) | OUT, `EXPENSE` |
 | Bank charges, interest, opening balance | the account | manual entry |
 
 Cash receipts and cash payments are not entered anywhere by hand: they live in the CASH account's ledger, which is the **Cash ledger** (same endpoint, with the cash drawer account).
@@ -114,4 +114,4 @@ Wrong account for the mode is `400` on `moneyAccountId`: CASH needs a cash accou
 2. Pay in cash: it shows in the cash ledger and in no bank ledger.
 3. With two bank accounts and no choice the form is blocked; with one it is preselected.
 4. Close the day: the report lists the bills, a cash expense and a supplier payment, and the totals equal the sum of the lines.
-5. Next day: carry forward asks for no reason; changing the amount asks for one.
+5. Next day: carry forward or zero (with or without add/deduct) asks for no reason; another amount always asks for one.

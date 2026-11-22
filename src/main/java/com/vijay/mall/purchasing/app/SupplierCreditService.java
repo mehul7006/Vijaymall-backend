@@ -162,14 +162,25 @@ public class SupplierCreditService {
         v -> v.id().toString(), ref -> viewOf(UUID.fromString(ref)));
   }
 
-  private RefundView doRefund(UUID actor, UUID supplierId, RefundInput in) {
+  /**
+   * A refund recorded inside the caller's transaction (a purchase return the supplier pays back at once). It uses the credit of
+   * {@code preferPurchaseId} first, then the oldest.
+   */
+  RefundView refundInTx(UUID actor, UUID supplierId, RefundInput in, UUID preferPurchaseId) {
+    return doRefund(actor, supplierId, in, preferPurchaseId);
+  }
+
+  private RefundView doRefund(UUID actor, UUID supplierId, RefundInput in) { return doRefund(actor, supplierId, in, null); }
+
+  private RefundView doRefund(UUID actor, UUID supplierId, RefundInput in, UUID preferPurchaseId) {
     String mode = text(in.mode()).toUpperCase(Locale.ROOT);
     if (CREDIT_NOTE.equals(mode)) throw ApiException.validation("mode", "CREDIT_NOTE is not allowed for refunds");
     if (!PurchaseService.MODES.contains(mode)) throw ApiException.validation("mode", "must be " + PurchaseService.MODE_HELP);
     Instant now = clock.instant();
     if (in.receivedAt() != null && in.receivedAt().isAfter(now.plus(10, ChronoUnit.MINUTES))) throw ApiException.validation("receivedAt", "cannot be in the future");
     if (!repo.lockSupplier(supplierId)) throw ApiException.notFound("Supplier");
-    List<Due> credits = repo.lockCreditPurchases(supplierId);
+    List<Due> credits = new java.util.ArrayList<>(repo.lockCreditPurchases(supplierId));
+    if (preferPurchaseId != null) credits.sort(java.util.Comparator.comparing(d -> !d.id().equals(preferPurchaseId)));
     long credit = credits.stream().mapToLong(d -> -d.duePaise()).sum();
     if (in.amountPaise() > credit) {
       throw ApiException.unprocessable("REFUND_EXCEEDS_CREDIT", "The refund is more than the supplier's credit",

@@ -12,6 +12,7 @@ import java.util.UUID;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -78,7 +79,17 @@ public class PosShiftController {
    * Closes the calling cashier's shift with the counted cash. Answers 422 {@code VARIANCE_NEEDS_NOTE} when the count
    * differs from the expected cash and no note is given, and 404 when no shift is open.
    */
-  @PostMapping("/pos/shifts/close")
+  @GetMapping("/pos/shifts/current/summary")
+  public ShiftService.ShiftSummary currentSummary() { return shifts.summary(CurrentUser.id(), CurrentUser.isAdmin(), null); }
+
+  /** The summary of one shift (a cashier: only their own; an admin: any). Used to show the closed shift's figures. */
+  @GetMapping("/pos/shifts/{id}/summary")
+  public ShiftService.ShiftSummary summary(@PathVariable UUID id) { return shifts.summary(CurrentUser.id(), CurrentUser.isAdmin(), id); }
+
+  /**
+   * Closes the calling cashier's shift with the counted cash. Answers 422 {@code VARIANCE_NEEDS_NOTE} when the count
+   * differs from the expected cash and no note is given, and 404 when no shift is open.
+   */  @PostMapping("/pos/shifts/close")
   public ShiftView close(@Valid @RequestBody CloseBody b) { return shifts.close(CurrentUser.id(), b.countedCashPaise(), b.note()); }
 
   /**

@@ -113,6 +113,30 @@ public class BillWhatsAppService {
     return status(saleId);
   }
 
+  /** The admin list of bill messages, newest first; {@code status} PROBLEM (default: failed or retrying), FAILED, PENDING, SENT or ALL. */
+  public com.vijay.mall.common.Page<BillMessageRepository.Listed> list(String status, int page, int size) {
+    String s = status == null || status.isBlank() ? "PROBLEM" : status.strip().toUpperCase(java.util.Locale.ROOT);
+    if (!List.of("PROBLEM", "FAILED", "PENDING", "SENT", "ALL").contains(s)) throw ApiException.validation("status", "PROBLEM, FAILED, PENDING, SENT or ALL");
+    int n = com.vijay.mall.common.Page.clampSize(size);
+    int p = Math.max(0, page);
+    List<BillMessageRepository.Listed> rows = repo.list(s, p, n);
+    boolean more = rows.size() > n;
+    List<BillMessageRepository.Listed> items = more ? rows.subList(0, n) : rows;
+    return new com.vijay.mall.common.Page<>(items, p, n, (long) p * n + items.size() + (more ? 1 : 0), !more, more);
+  }
+
+  /**
+   * Sends the bills of {@code saleIds} again to the number on each message (bills already sent are skipped); delivery follows within seconds.
+   * @throws ApiException 409 {@code WHATSAPP_OFF} when switched off; 400 when the list is empty or longer than 100
+   */
+  public int resend(UUID actor, List<UUID> saleIds) {
+    if (!enabled()) throw ApiException.conflict("WHATSAPP_OFF", "Sending bills on WhatsApp is switched off in Configuration", Map.of());
+    if (saleIds == null || saleIds.isEmpty() || saleIds.size() > 100) throw ApiException.validation("saleIds", "give 1 to 100 bills");
+    int n = repo.requeueUnsent(saleIds.stream().distinct().toList(), clock.instant());
+    audit.log(actor, "BILL_WHATSAPP_RESEND", "bill_message", null, "queued=" + n);
+    return n;
+  }
+
   /** The plain-text bill behind a message's link, or empty for an unknown link. */
   public Optional<String> publicBill(String token) {
     if (token == null || token.length() < 20 || token.length() > 80) return Optional.empty();

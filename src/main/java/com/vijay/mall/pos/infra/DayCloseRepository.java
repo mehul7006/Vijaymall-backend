@@ -27,8 +27,9 @@ public class DayCloseRepository {
                          String closeNote) {}
 
   /**
-   * One line of the day report. {@code direction} IN or OUT; {@code category} SALE, CREDIT_REPAYMENT, ONLINE_ORDER, OTHER_IN, REFUND, EXPENSE,
-   * SUPPLIER_PAYMENT or OTHER_OUT; {@code mode} CASH, UPI, CARD, BANK... when known; {@code accountKind} of the money account (CASH, BANK...) when known.
+   * One line of the day report. {@code direction} IN or OUT; {@code category} SALE, CREDIT_REPAYMENT, ONLINE_ORDER, OTHER_IN, SUPPLIER_REFUND, REFUND,
+   * EXPENSE, SUPPLIER_PAYMENT or OTHER_OUT; {@code mode} CASH, UPI, CARD, BANK... when known (for an expense, the paying account's kind: CASH, BANK, UPI,
+   * CARD_TERMINAL or GATEWAY); {@code accountKind} of the money account (CASH, BANK...) when known.
    */
   @Schema(name = "DayCloseEntry")
   public record Entry(Instant at, String direction, String category, String description, String reference, String mode, long amountPaise, String accountName,
@@ -67,31 +68,66 @@ public class DayCloseRepository {
   }
 
   /**
-   * Cash that left the drawer in {@code [from, to)} other than refunds: expenses and supplier payments paid from a CASH money account, and hand-entered
-   * OUT movements on one. A cancelled expense counts for nothing.
+   * Which shift a shop cash movement (made at {@code AT} by {@code BY}) belongs to, so that with two drawers open it is counted in one only: the shift
+   * of the person who entered it when they had one open at that moment, otherwise the earliest shift open at that moment (the main drawer). A
+   * movement made while no shift is open belongs to none.
    */
-  public long drawerCashOut(Instant from, Instant to) {
+  private static String ownedBy(String at, String by) {
+    return "(" + by + " = :cashier or (not exists (select 1 from pos_shift o where o.cashier_id = " + by + " and o.opened_at <= " + at
+        + " and (o.closed_at is null or o.closed_at > " + at + ")) and :sid = (select o2.id from pos_shift o2 where o2.opened_at <= " + at
+        + " and (o2.closed_at is null or o2.closed_at > " + at + ") order by o2.opened_at, o2.id limit 1)))";
+  }
+
+  /**
+   * The shop's cash movements that belong to one shift's drawer in {@code [from, to)} (each counted in one shift only, see {@link #ownedBy}): cash
+   * expenses (a cancelled one counts for nothing), supplier payments and supplier refunds through a CASH money account, and hand-entered OUT and IN
+   * movements on one.
+   */
+  public record DrawerMoves(long expensesPaise, long supplierPaymentsPaise, long otherOutPaise, long supplierRefundsPaise, long otherInPaise) {
+    /** Everything that left the drawer. */
+    public long outPaise() { return expensesPaise + supplierPaymentsPaise + otherOutPaise; }
+
+    /** Everything that came in other than bills and repayments. */
+    public long inPaise() { return supplierRefundsPaise + otherInPaise; }
+  }
+
+  /** See {@link DrawerMoves}. */
+  public DrawerMoves drawerMoves(UUID shiftId, UUID cashierId, Instant from, Instant to) {
     return jdbc.sql("select (select coalesce(sum(e.amount_paise), 0) from expense e join money_account a on a.id = e.money_account_id "
-        + "where a.kind = 'CASH' and e.voided_at is null and e.paid_at >= :f and e.paid_at < :t) "
-        + "+ (select coalesce(sum(p.amount_paise), 0) from purchase_payment p join money_account a on a.id = p.money_account_id "
-        + "where a.kind = 'CASH' and p.reference <> 'LEGACY' and p.paid_at >= :f and p.paid_at < :t) "
-        + "+ (select coalesce(sum(m.amount_paise), 0) from money_account_entry m join money_account a on a.id = m.money_account_id "
-        + "where a.kind = 'CASH' and m.direction = 'OUT' and m.source_type is null and m.at >= :f and m.at < :t)")
-        .param("f", ts(from)).param("t", ts(to)).query(Long.class).single();
+        + "where a.kind = 'CASH' and e.voided_at is null and e.paid_at >= :f and e.paid_at < :t and " + ownedBy("e.paid_at", "e.created_by") + ") ex, "
+        + "(select coalesce(sum(p.amount_paise), 0) from purchase_payment p join money_account a on a.id = p.money_account_id "
+        + "where a.kind = 'CASH' and p.reference <> 'LEGACY' and p.paid_at >= :f and p.paid_at < :t and " + ownedBy("p.paid_at", "p.created_by") + ") sp, "
+        + "(select coalesce(sum(m.amount_paise), 0) from money_account_entry m join money_account a on a.id = m.money_account_id "
+        + "where a.kind = 'CASH' and m.direction = 'OUT' and m.source_type is null and m.at >= :f and m.at < :t and " + ownedBy("m.at", "m.created_by") + ") oo, "
+        + "(select coalesce(sum(r.amount_paise), 0) from supplier_refund r join money_account a on a.id = r.money_account_id "
+        + "where a.kind = 'CASH' and r.received_at >= :f and r.received_at < :t and " + ownedBy("r.received_at", "r.created_by") + ") sr, "
+        + "(select coalesce(sum(m.amount_paise), 0) from money_account_entry m join money_account a on a.id = m.money_account_id "
+        + "where a.kind = 'CASH' and m.direction = 'IN' and m.source_type is null and m.at >= :f and m.at < :t and " + ownedBy("m.at", "m.created_by") + ") oi")
+        .param("f", ts(from)).param("t", ts(to)).param("sid", shiftId).param("cashier", cashierId)
+        .query((rs, i) -> new DrawerMoves(rs.getLong("ex"), rs.getLong("sp"), rs.getLong("oo"), rs.getLong("sr"), rs.getLong("oi"))).single();
   }
 
-  /** Cash that came into the drawer in {@code [from, to)} other than bills and repayments: hand-entered IN movements on a CASH account. */
-  public long drawerOtherCashIn(Instant from, Instant to) {
-    return jdbc.sql("select coalesce(sum(m.amount_paise), 0) from money_account_entry m join money_account a on a.id = m.money_account_id "
-        + "where a.kind = 'CASH' and m.direction = 'IN' and m.source_type is null and m.at >= :f and m.at < :t").param("f", ts(from)).param("t", ts(to))
-        .query(Long.class).single();
+  /** Cash that left this shift's drawer in {@code [from, to)} other than refunds to customers; see {@link DrawerMoves}. */
+  public long drawerCashOut(UUID shiftId, UUID cashierId, Instant from, Instant to) { return drawerMoves(shiftId, cashierId, from, to).outPaise(); }
+
+  /** Cash that came into this shift's drawer in {@code [from, to)} other than bills and repayments; see {@link DrawerMoves}. */
+  public long drawerOtherCashIn(UUID shiftId, UUID cashierId, Instant from, Instant to) { return drawerMoves(shiftId, cashierId, from, to).inPaise(); }
+
+  /** How many bills a cashier made in {@code [from, to)} and their total value. */
+  public record BillCount(long bills, long totalPaise) {}
+
+  /** See {@link BillCount}. */
+  public BillCount bills(UUID cashierId, Instant from, Instant to) {
+    return jdbc.sql("select count(*) n, coalesce(sum(total_paise), 0) total from pos_sale where cashier_id = :c and created_at >= :f and created_at < :t")
+        .param("c", cashierId).param("f", ts(from)).param("t", ts(to)).query((rs, i) -> new BillCount(rs.getLong("n"), rs.getLong("total"))).single();
   }
 
-  /** The shifts opened in {@code [from, to)}, oldest first. */
+  /** The shifts that were open at some moment of {@code [from, to)} (also one opened the day before and closed this day), oldest first. */
   public List<ShiftRow> shifts(Instant from, Instant to) {
     return jdbc.sql("select h.id, h.cashier_id, coalesce(u.name, u.mobile, '') cashier_name, h.opened_at, h.opening_float_paise, h.opening_mode, "
         + "h.opening_adjustment_paise, h.previous_closing_paise, h.opening_note, h.closed_at, h.expected_cash_paise, h.counted_cash_paise, h.variance_paise, h.note "
-        + "from pos_shift h left join users u on u.id = h.cashier_id where h.opened_at >= :f and h.opened_at < :t order by h.opened_at, h.id")
+        + "from pos_shift h left join users u on u.id = h.cashier_id where h.opened_at < :t and (h.closed_at is null or h.closed_at >= :f) "
+        + "order by h.opened_at, h.id")
         .param("f", ts(from)).param("t", ts(to)).query((rs, i) -> new ShiftRow(rs.getObject("id", UUID.class), rs.getObject("cashier_id", UUID.class),
             rs.getString("cashier_name"), instant(rs, "opened_at"), rs.getLong("opening_float_paise"), rs.getString("opening_mode"),
             rs.getLong("opening_adjustment_paise"), (Long) rs.getObject("previous_closing_paise"), rs.getString("opening_note"), instant(rs, "closed_at"),
@@ -123,12 +159,16 @@ public class DayCloseRepository {
         + "coalesce(u.name, u.mobile, '') from pos_refund_payment x join pos_return r on r.id = x.return_id left join money_account a on a.id = x.money_account_id "
         + "left join users u on u.id = r.cashier_id where r.created_at >= :f and r.created_at < :t "
         + "union all select e.paid_at, 'OUT', 'EXPENSE', h.name || case when e.paid_to = '' then '' else ' - ' || e.paid_to end, e.reference, "
-        + "case a.kind when 'CASH' then 'CASH' else 'BANK' end, e.amount_paise, a.name, a.kind, coalesce(u.name, u.mobile, '') "
+        + "a.kind, e.amount_paise, a.name, a.kind, coalesce(u.name, u.mobile, '') "
         + "from expense e join expense_head h on h.id = e.head_id join money_account a on a.id = e.money_account_id left join users u on u.id = e.created_by "
         + "where e.voided_at is null and e.paid_at >= :f and e.paid_at < :t "
         + "union all select p.paid_at, 'OUT', 'SUPPLIER_PAYMENT', 'Supplier ' || pu.supplier_name, p.reference, p.mode, p.amount_paise, a.name, a.kind, "
         + "coalesce(u.name, u.mobile, '') from purchase_payment p join purchase pu on pu.id = p.purchase_id left join money_account a on a.id = p.money_account_id "
-        + "left join users u on u.id = p.created_by where p.reference <> 'LEGACY' and p.paid_at >= :f and p.paid_at < :t "
+        + "left join users u on u.id = p.created_by where p.reference <> 'LEGACY' and p.mode <> 'CREDIT_NOTE' and p.paid_at >= :f and p.paid_at < :t "
+        + "union all select r.received_at, 'IN', 'SUPPLIER_REFUND', 'Refund from ' || coalesce(sp.name, 'supplier'), r.reference, r.mode, r.amount_paise, "
+        + "a.name, a.kind, coalesce(u.name, u.mobile, '') from supplier_refund r left join supplier sp on sp.id = r.supplier_id "
+        + "left join money_account a on a.id = r.money_account_id left join users u on u.id = r.created_by "
+        + "where r.received_at >= :f and r.received_at < :t "
         + "union all select m.at, 'OUT', 'OTHER_OUT', case when m.note = '' then 'Money taken out' else m.note end, '', null, m.amount_paise, a.name, a.kind, "
         + "coalesce(u.name, u.mobile, '') from money_account_entry m join money_account a on a.id = m.money_account_id left join users u on u.id = m.created_by "
         + "where m.direction = 'OUT' and m.source_type is null and m.at >= :f and m.at < :t"

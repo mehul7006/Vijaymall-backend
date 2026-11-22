@@ -38,23 +38,28 @@ public class DayCloseService {
                         Map<String, Long> inByCategory, Map<String, Long> outByCategory, Map<String, Long> inByMode) {}
 
   /**
-   * The drawer, step by step. {@code expectedClosingPaise} = opening + cash in - cash out. {@code countedPaise} and {@code variancePaise} come from the
-   * last shift closed that day (null while none is closed). {@code nextOpeningSuggestionPaise} is what the next day should start from: the counted cash.
+   * The drawer, step by step. {@code expectedClosingPaise} = opening + between shifts + cash in - cash out. {@code betweenShiftsPaise} is cash put in
+   * (positive) or taken out (negative) when a new shift opened with a different amount than the last one closed with. {@code countedPaise} and
+   * {@code variancePaise} are known once every shift of the day is closed (null before). {@code nextOpeningSuggestionPaise} is what the next day should
+   * start from: the counted cash.
    */
-  public record Drawer(long openingPaise, long cashInPaise, long cashOutPaise, long expectedClosingPaise, Long countedPaise, Long variancePaise,
-                       long nextOpeningSuggestionPaise) {}
+  @Schema(name = "DayCloseDrawer")
+  public record Drawer(long openingPaise, long cashInPaise, long cashOutPaise, long betweenShiftsPaise, long expectedClosingPaise, Long countedPaise,
+                       Long variancePaise, long nextOpeningSuggestionPaise) {}
 
   /** The whole report. {@code entries} are oldest first. */
   public record DayClose(LocalDate date, Summary summary, Drawer drawer, List<ShiftRow> shifts, List<Entry> entries) {}
 
   private final DayCloseRepository repo;
   private final PosReportService sales;
+  private final ShiftService shiftsCash;
   private final Clock clock;
 
   /** Creates the service. */
-  public DayCloseService(DayCloseRepository repo, PosReportService sales, Clock clock) {
+  public DayCloseService(DayCloseRepository repo, PosReportService sales, ShiftService shiftsCash, Clock clock) {
     this.repo = repo;
     this.sales = sales;
+    this.shiftsCash = shiftsCash;
     this.clock = clock;
   }
 
@@ -88,13 +93,50 @@ public class DayCloseService {
         if (isIn) cashIn += e.amountPaise(); else cashOut += e.amountPaise();
       }
     }
-    long opening = shifts.isEmpty() ? 0 : shifts.getFirst().openingFloatPaise();
-    long expected = opening + cashIn - cashOut;
-    ShiftRow lastClosed = shifts.reversed().stream().filter(s -> s.closedAt() != null && s.countedCashPaise() != null).findFirst().orElse(null);
-    Long counted = lastClosed == null ? null : lastClosed.countedCashPaise();
-    Drawer drawer = new Drawer(opening, cashIn, cashOut, expected, counted, counted == null ? null : counted - expected, counted == null ? expected : counted);
+    Drawer drawer = drawer(shifts, from, to, cashIn, cashOut);
     Summary summary = new Summary(day.bills(), day.salesPaise(), day.creditGivenPaise(), in, out, in - out, inCat, outCat, inMode);
     return new DayClose(d, summary, drawer, shifts, entries);
+  }
+
+  /**
+   * The day's drawer across all of its shifts.
+   * <ul>
+   *   <li>Opening: the first shift's opening, or, for a shift opened the day before, the cash its drawer should have held at midnight.</li>
+   *   <li>Between shifts: each later shift's opening minus the cash counted by the shift it took over from (the last one closed before it opened and not
+   *   taken over yet), so money the owner took out or put in between shifts is not a shortage. A drawer opened while another is still open brings
+   *   its whole opening.</li>
+   *   <li>Counted: the sum of the drawers nobody took over (the drawers as they stand at the end), known only once every shift of the day is closed.</li>
+   * </ul>
+   */
+  Drawer drawer(List<ShiftRow> shifts, Instant from, Instant to, long cashIn, long cashOut) {
+    if (shifts.isEmpty()) return new Drawer(0, cashIn, cashOut, 0, cashIn - cashOut, null, null, cashIn - cashOut);
+    ShiftRow first = shifts.getFirst();
+    long opening = first.openedAt().isBefore(from)
+        ? shiftsCash.expectedCash(first.id(), first.cashierId(), first.openedAt(), first.openingFloatPaise(), from)
+        : first.openingFloatPaise();
+    long between = 0;
+    java.util.Set<java.util.UUID> takenOver = new java.util.HashSet<>();
+    for (int i = 1; i < shifts.size(); i++) {
+      ShiftRow s = shifts.get(i);
+      ShiftRow prev = null;
+      for (int j = 0; j < i; j++) {
+        ShiftRow c = shifts.get(j);
+        if (c.closedAt() != null && c.countedCashPaise() != null && !c.closedAt().isAfter(s.openedAt()) && !takenOver.contains(c.id())
+            && (prev == null || c.closedAt().isAfter(prev.closedAt()))) {
+          prev = c;
+        }
+      }
+      if (prev != null) {
+        takenOver.add(prev.id());
+        between += s.openingFloatPaise() - prev.countedCashPaise();
+      } else {
+        between += s.openingFloatPaise();
+      }
+    }
+    long expected = opening + between + cashIn - cashOut;
+    boolean allClosed = shifts.stream().allMatch(s -> s.closedAt() != null && s.countedCashPaise() != null && s.closedAt().isBefore(to));
+    Long counted = allClosed ? shifts.stream().filter(s -> !takenOver.contains(s.id())).mapToLong(ShiftRow::countedCashPaise).sum() : null;
+    return new Drawer(opening, cashIn, cashOut, between, expected, counted, counted == null ? null : counted - expected, counted == null ? expected : counted);
   }
 
   /** Whether the entry moved cash in the drawer: by mode for bills, repayments and refunds, else by the kind of money account. */
@@ -125,6 +167,7 @@ public class DayCloseService {
     sb.append(rule).append('\n').append("CASH DRAWER\n");
     Drawer d = r.drawer();
     line(sb, "Opening", rs(d.openingPaise()), w);
+    if (d.betweenShiftsPaise() != 0) line(sb, "+/- Between shifts", rs(d.betweenShiftsPaise()), w);
     line(sb, "+ Cash in", rs(d.cashInPaise()), w);
     line(sb, "- Cash out", rs(d.cashOutPaise()), w);
     line(sb, "Expected", rs(d.expectedClosingPaise()), w);
@@ -150,6 +193,7 @@ public class DayCloseService {
       case "CREDIT_REPAYMENT" -> "Credit repayments";
       case "ONLINE_ORDER" -> "Online orders";
       case "OTHER_IN" -> "Other money in";
+      case "SUPPLIER_REFUND" -> "Supplier refunds";
       case "REFUND" -> "Refunds";
       case "EXPENSE" -> "Expenses";
       case "SUPPLIER_PAYMENT" -> "Supplier payments";

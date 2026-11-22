@@ -69,13 +69,20 @@ class ExpenseServiceTest {
   }
 
   @Test
-  void gatewayAndSwitchedOffAccountsAreRefused() {
-    Account gateway = account("GATEWAY", true);
+  void upiCardMachineAndGatewayAccountsCanPayToo() {
+    for (String kind : new String[] {"UPI", "CARD_TERMINAL", "GATEWAY"}) {
+      Account acc = account(kind, true);
+      when(accounts.get(acc.id())).thenReturn(acc);
+      when(repo.find(any())).thenAnswer(i -> Optional.of(stored(i.getArgument(0), acc.id(), null)));
+      service.add(actor, new ExpenseService.Input(rent.id(), 700, acc.id(), null, null, null, null));
+      verify(accounts).postFromSource(eq(actor), eq(acc.id()), eq("OUT"), eq(700L), any(), any(), eq("EXPENSE"), any());
+    }
+  }
+
+  @Test
+  void switchedOffAccountsAreRefused() {
     Account off = account("CASH", false);
-    when(accounts.get(gateway.id())).thenReturn(gateway);
     when(accounts.get(off.id())).thenReturn(off);
-    assertThatThrownBy(() -> service.add(actor, new ExpenseService.Input(rent.id(), 100, gateway.id(), null, null, null, null)))
-        .isInstanceOf(ApiException.class);
     assertThatThrownBy(() -> service.add(actor, new ExpenseService.Input(rent.id(), 100, off.id(), null, null, null, null)))
         .isInstanceOf(ApiException.class);
     verify(repo, never()).insert(any(), any(), org.mockito.ArgumentMatchers.anyLong(), any(), any(), any(), any(), any(), any(), any());

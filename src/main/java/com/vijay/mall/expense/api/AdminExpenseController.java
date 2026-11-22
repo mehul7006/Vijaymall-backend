@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/admin")
 public class AdminExpenseController {
-  /** Request body of a new expense. {@code paidAt} defaults to now. Pay from a CASH or BANK money account. */
+  /** Request body of a new expense. {@code paidAt} defaults to now. Pay from any active money account: CASH, BANK, UPI, CARD_TERMINAL or GATEWAY. */
   public record ExpenseBody(UUID headId, long amountPaise, UUID moneyAccountId, Instant paidAt, String paidTo, String reference, String note) {}
 
   /** Request body of a new head or a change to one: {@code active} left out keeps it as it is, {@code name} left out keeps the name. */
@@ -82,7 +82,7 @@ public class AdminExpenseController {
   public Expense get(@PathVariable UUID id) { return expenses.get(id); }
 
   /**
-   * Records an expense. The amount leaves the chosen cash or bank account straight away, so that account's balance and book change.
+   * Records an expense. The amount leaves the chosen money account straight away, so that account's balance and book change.
    * With an Idempotency-Key a repeat returns the first expense instead of paying twice.
    */
   @PostMapping("/expenses")

@@ -43,14 +43,20 @@ public class GstAdminService {
   /** Adds a row and the item names given with it (names that already exist under the code are skipped). */
   @Transactional
   public GstService.RowView create(GstRowInput in, UUID actor) {
+    GstRow.Hsn h = createRow(in, actor);
+    reloadAfterCommit();
+    return GstViews.row(repo.findHsn(h.id()).orElseThrow());
+  }
+
+  /** Adds a row without rebuilding the index (the caller does, once, e.g. after an import). */
+  GstRow.Hsn createRow(GstRowInput in, UUID actor) {
     GstRowValidator.Built b = GstRowValidator.build(UUID.randomUUID(), 0, in, null, clock);
     GstRow.Hsn h = b.row();
     repo.insertHsn(h, actor, clock.instant());
     addKeywords(b, actor);
     repo.audit(actor, "CREATE", "HSN_RATE", h.id(), null, toJson(h), clock.instant());
     audit.log(actor, "CREATE", "gst_hsn_rate", h.id(), describe(h));
-    reloadAfterCommit();
-    return GstViews.row(repo.findHsn(h.id()).orElseThrow());
+    return h;
   }
 
   /**
@@ -59,6 +65,13 @@ public class GstAdminService {
    */
   @Transactional
   public GstService.RowView update(UUID rowId, GstRowInput in, UUID actor) {
+    updateRow(rowId, in, actor);
+    reloadAfterCommit();
+    return GstViews.row(repo.findHsn(rowId).orElseThrow());
+  }
+
+  /** Changes a row without rebuilding the index (the caller does, once). */
+  void updateRow(UUID rowId, GstRowInput in, UUID actor) {
     GstRow.Hsn old = repo.findHsn(rowId).orElseThrow(() -> ApiException.notFound("GST row"));
     GstRowValidator.Built b = GstRowValidator.build(rowId, old.rowNo(), in, old, clock);
     GstRow.Hsn h = b.row();
@@ -68,8 +81,6 @@ public class GstAdminService {
     String action = old.active() ? "UPDATE" : "ACTIVATE";
     repo.audit(actor, action, "HSN_RATE", rowId, toJson(old), toJson(h), clock.instant());
     audit.log(actor, action, "gst_hsn_rate", rowId, describe(old) + " -> " + describe(h));
-    reloadAfterCommit();
-    return GstViews.row(repo.findHsn(rowId).orElseThrow());
   }
 
   /** Switches a row off: it stops being suggested, the history stays. Switching off a row that is already off does nothing. */
@@ -104,7 +115,7 @@ public class GstAdminService {
   }
 
   /** Rebuilds the index once the transaction has committed (at once when there is no transaction). A failed rebuild is left to the 60-second check. */
-  private void reloadAfterCommit() {
+  void reloadAfterCommit() {
     if (TransactionSynchronizationManager.isSynchronizationActive()) {
       TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
         @Override

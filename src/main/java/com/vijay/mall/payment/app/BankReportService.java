@@ -128,6 +128,40 @@ public class BankReportService {
     return new Book(account, acc.name(), opening, repo.book(account, r.from(), r.to(), opening, Math.max(0, page), Page.clampSize(size)));
   }
 
+  /**
+   * The account book of the range as CSV (Excel opens it): an opening line, then every line oldest first with its running balance. Amounts in rupees.
+   * At most 20,000 lines.
+   */
+  public String bookCsv(UUID account, LocalDate from, LocalDate to) {
+    var acc = accounts.find(account).orElseThrow(() -> ApiException.notFound("Money account"));
+    Range r = range(from, to);
+    long opening = repo.openingBalance(account, r.from());
+    java.time.format.DateTimeFormatter f = java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm").withZone(INDIA);
+    StringBuilder sb = new StringBuilder("﻿Date,Type,Source,Description,In (Rs),Out (Rs),Balance (Rs)\r\n");
+    sb.append(',').append("OPENING,,").append(csv("Opening balance of " + acc.name())).append(",,,").append(rupees(opening)).append("\r\n");
+    int page = 0;
+    while (page < 400) {
+      Page<BankReportRepository.BookRow> p = repo.book(account, r.from(), r.to(), opening, page, Page.clampSize(50));
+      for (BankReportRepository.BookRow l : p.items()) {
+        boolean in = "IN".equals(l.direction());
+        sb.append(f.format(l.at())).append(',').append(csv(l.type())).append(',').append(csv(l.sourceType() == null ? "" : l.sourceType())).append(',')
+            .append(csv(l.description() == null ? "" : l.description())).append(',').append(in ? rupees(l.amountPaise()) : "").append(',')
+            .append(in ? "" : rupees(l.amountPaise())).append(',').append(rupees(l.balancePaise())).append("\r\n");
+      }
+      if (!p.hasMore()) break;
+      page++;
+    }
+    return sb.toString();
+  }
+
+  private static String rupees(long paise) { return (paise < 0 ? "-" : "") + (Math.abs(paise) / 100) + "." + String.format("%02d", Math.abs(paise) % 100); }
+
+  /** One CSV field, quoted when needed; a leading = + - @ is prefixed so a spreadsheet does not run it as a formula. */
+  private static String csv(String s) {
+    String v = !s.isEmpty() && "=+-@".indexOf(s.charAt(0)) >= 0 ? "'" + s : s;
+    return v.contains(",") || v.contains("\"") || v.contains("\n") ? "\"" + v.replace("\"", "\"\"") + "\"" : v;
+  }
+
   /** How the payment lines of a counter bill were made (admin only; masked). */
   public List<SalePayerRow> salePayers(UUID saleId) { return repo.payersOfSale(saleId); }
 

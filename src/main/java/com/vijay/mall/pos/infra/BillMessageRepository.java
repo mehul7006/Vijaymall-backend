@@ -63,6 +63,35 @@ public class BillMessageRepository {
         .param("s", saleId).param("m", mobile).param("now", ts(now)).update();
   }
 
+  /** One message as the admin list shows it, with the bill's number and total. */
+  public record Listed(UUID saleId, String invoiceNo, String mobile, String status, int attempts, String error, Instant createdAt, Instant sentAt,
+                       Instant nextTryAt, long totalPaise) {}
+
+  /**
+   * Messages newest first, {@code size + 1} rows so the caller can tell whether there are more. {@code status} PROBLEM = FAILED plus PENDING with an
+   * error (retrying); FAILED, PENDING or SENT = that status; anything else = all.
+   */
+  public List<Listed> list(String status, int page, int size) {
+    String where = switch (status) {
+      case "PROBLEM" -> "where m.status = 'FAILED' or (m.status = 'PENDING' and m.error is not null)";
+      case "FAILED", "PENDING", "SENT" -> "where m.status = '" + status + "'";
+      default -> "";
+    };
+    return jdbc.sql("select m.sale_id, s.invoice_no, m.mobile, m.status, m.attempts, m.error, m.created_at, m.sent_at, m.next_try_at, s.total_paise "
+        + "from bill_message m join pos_sale s on s.id = m.sale_id " + where + " order by m.created_at desc, m.id limit :n offset :o")
+        .param("n", size + 1).param("o", (long) page * size)
+        .query((rs, i) -> new Listed(rs.getObject("sale_id", UUID.class), rs.getString("invoice_no"), rs.getString("mobile"), rs.getString("status"),
+            rs.getInt("attempts"), rs.getString("error"), instant(rs, "created_at"), instant(rs, "sent_at"), instant(rs, "next_try_at"),
+            rs.getLong("total_paise"))).list();
+  }
+
+  /** Queues the messages of these bills again to the same number (not ones already SENT); returns how many were queued. */
+  public int requeueUnsent(List<UUID> saleIds, Instant now) {
+    if (saleIds.isEmpty()) return 0;
+    return jdbc.sql("update bill_message set status = 'PENDING', attempts = 0, error = null, next_try_at = :now where sale_id in (:ids) and status <> 'SENT'")
+        .param("ids", saleIds).param("now", ts(now)).update();
+  }
+
   /** Claims up to {@code limit} messages that are due, so several servers do not send the same one. Rows stay locked until the transaction ends. */
   @Transactional
   public List<Message> claimDue(Instant now, int limit) {
