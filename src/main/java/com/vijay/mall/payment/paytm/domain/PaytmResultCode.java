@@ -34,7 +34,11 @@ public enum PaytmResultCode {
   /** The checksum did not match. */
   BAD_CHECKSUM("0330", Outcome.REJECTED, "BAD_CHECKSUM", "Paytm rejected the signature: the merchant key or merchant id saved in the configuration is wrong."),
   /** A void was already requested for this payment. */
-  MULTIPLE_VOIDS("0182", Outcome.REJECTED, "VOID_ALREADY_REQUESTED", "A void was already requested for this payment.");
+  MULTIPLE_VOIDS("0182", Outcome.REJECTED, "VOID_ALREADY_REQUESTED", "A void was already requested for this payment."),
+  /** Paytm could not carry out the void (listed in Paytm's status enquiry code table). */
+  VOID_FAILED("0090", Outcome.REJECTED, "VOID_FAILED", "Paytm could not void this payment. Check the payment on the machine."),
+  /** Paytm has no voidable payment with this id (listed in Paytm's status enquiry code table). */
+  VOID_NOT_FOUND("0180", Outcome.REJECTED, "VOID_NOT_FOUND", "Paytm has no voidable payment with this id: it may already be voided.");
 
   /** What a code means for the till. */
   public enum Outcome {

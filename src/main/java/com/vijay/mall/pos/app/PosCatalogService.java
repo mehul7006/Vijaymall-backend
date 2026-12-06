@@ -265,6 +265,22 @@ public class PosCatalogService {
         source, filled ? master.verification() : null);
   }
 
+  /**
+   * Sets only the GST rate of a product, keeping everything else saved (used after a government rate change). A product with no saved row gets
+   * the defaults with this rate. Returns false when the rate was already this.
+   * @throws ApiException 404 for an unknown product; 400 for a rate not in {@link GstRates#ALLOWED}
+   */
+  @Transactional
+  public boolean applyGstRate(UUID productId, BigDecimal gstPercent, UUID actor) {
+    catalog.adminGet(productId);
+    BigDecimal rate = GstRates.require(gstPercent, "gstPercent");
+    ProductPos p = repo.find(productId).orElse(ProductPos.defaults(productId));
+    if (p.gstPercent().compareTo(rate) == 0 && repo.find(productId).isPresent()) return false;
+    repo.save(new ProductPos(productId, p.soldBy(), p.plu(), rate, p.hsn()), clock.instant());
+    audit.log(actor, "UPDATE", "product_pos", productId, "gst " + GstRates.plain(p.gstPercent()) + " -> " + GstRates.plain(rate) + " (GST master update)");
+    return true;
+  }
+
   /** The master's answer for this product's name, category and price; null when the master is not wired in or has no good match. */
   private GstService.Defaults masterDefaults(AdminProduct p) {
     if (gst == null) return null;

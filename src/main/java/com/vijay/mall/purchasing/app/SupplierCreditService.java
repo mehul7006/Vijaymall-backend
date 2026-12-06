@@ -162,14 +162,25 @@ public class SupplierCreditService {
         v -> v.id().toString(), ref -> viewOf(UUID.fromString(ref)));
   }
 
-  private RefundView doRefund(UUID actor, UUID supplierId, RefundInput in) {
+  /**
+   * A refund recorded inside the caller's transaction (a purchase return the supplier pays back at once). It uses the credit of
+   * {@code preferPurchaseId} first, then the oldest.
+   */
+  RefundView refundInTx(UUID actor, UUID supplierId, RefundInput in, UUID preferPurchaseId) {
+    return doRefund(actor, supplierId, in, preferPurchaseId);
+  }
+
+  private RefundView doRefund(UUID actor, UUID supplierId, RefundInput in) { return doRefund(actor, supplierId, in, null); }
+
+  private RefundView doRefund(UUID actor, UUID supplierId, RefundInput in, UUID preferPurchaseId) {
     String mode = text(in.mode()).toUpperCase(Locale.ROOT);
     if (CREDIT_NOTE.equals(mode)) throw ApiException.validation("mode", "CREDIT_NOTE is not allowed for refunds");
-    if (!PurchaseService.MODES.contains(mode)) throw ApiException.validation("mode", "must be CASH, UPI, CARD, BANK or CHEQUE");
+    if (!PurchaseService.MODES.contains(mode)) throw ApiException.validation("mode", "must be " + PurchaseService.MODE_HELP);
     Instant now = clock.instant();
     if (in.receivedAt() != null && in.receivedAt().isAfter(now.plus(10, ChronoUnit.MINUTES))) throw ApiException.validation("receivedAt", "cannot be in the future");
     if (!repo.lockSupplier(supplierId)) throw ApiException.notFound("Supplier");
-    List<Due> credits = repo.lockCreditPurchases(supplierId);
+    List<Due> credits = new java.util.ArrayList<>(repo.lockCreditPurchases(supplierId));
+    if (preferPurchaseId != null) credits.sort(java.util.Comparator.comparing(d -> !d.id().equals(preferPurchaseId)));
     long credit = credits.stream().mapToLong(d -> -d.duePaise()).sum();
     if (in.amountPaise() > credit) {
       throw ApiException.unprocessable("REFUND_EXCEEDS_CREDIT", "The refund is more than the supplier's credit",
@@ -182,7 +193,7 @@ public class SupplierCreditService {
       useCredit(d.id(), take);
       left -= take;
     }
-    Refund f = new Refund(UUID.randomUUID(), supplierId, in.amountPaise(), mode, text(in.reference()), in.moneyAccountId(),
+    Refund f = new Refund(UUID.randomUUID(), supplierId, in.amountPaise(), mode, text(in.reference()), purchases.paymentAccount(mode, in.moneyAccountId(), "moneyAccountId"),
         in.receivedAt() == null ? now : in.receivedAt(), actor, now);
     repo.insertRefund(f);
     audit.log(actor, "SUPPLIER_REFUND", "supplier", supplierId, mode + " " + in.amountPaise() + " " + f.reference());
@@ -230,14 +241,42 @@ public class SupplierCreditService {
       throw ApiException.unprocessable("CREDIT_EXCEEDS_AVAILABLE", "The payment is more than the credit left on this debit note",
           Map.of("fields", Map.of("amountPaise", "at most " + available), "availablePaise", available));
     }
-    useCredit(note.purchaseId(), in.amountPaise());
-    repo.addNoteCreditUsed(note.id(), in.amountPaise());
-    var payment = new PurchaseRepository.Payment(UUID.randomUUID(), purchaseId, in.amountPaise(), CREDIT_NOTE, note.noteNo(), text(in.note()), null,
-        in.paidAt() == null ? now : in.paidAt(), actor, now);
-    purchaseRepo.insertPayment(payment);
-    purchaseRepo.addPaid(purchaseId, in.amountPaise());
-    repo.linkNote(payment.id(), note.id());
-    audit.log(actor, "PURCHASE_CREDIT_USE", "purchase", purchaseId, CREDIT_NOTE + " " + in.amountPaise() + " " + note.noteNo());
+    apply(actor, purchaseId, note, in.amountPaise(), text(in.note()), in.paidAt() == null ? now : in.paidAt(), now);
     return purchases.get(purchaseId, Rounding.PAISE);
+  }
+
+  private void apply(UUID actor, UUID purchaseId, Note note, long amount, String memo, Instant paidAt, Instant now) {
+    useCredit(note.purchaseId(), amount);
+    repo.addNoteCreditUsed(note.id(), amount);
+    var payment = new PurchaseRepository.Payment(UUID.randomUUID(), purchaseId, amount, CREDIT_NOTE, note.noteNo(), memo, null, paidAt, actor, now);
+    purchaseRepo.insertPayment(payment);
+    purchaseRepo.addPaid(purchaseId, amount);
+    repo.linkNote(payment.id(), note.id());
+    audit.log(actor, "PURCHASE_CREDIT_USE", "purchase", purchaseId, CREDIT_NOTE + " " + amount + " " + note.noteNo());
+  }
+
+  /**
+   * Pays {@code amount} of a purchase being recorded with the supplier's credit notes, oldest first, inside the caller's transaction.
+   *
+   * @throws ApiException 422 {@code CREDIT_EXCEEDS_AVAILABLE} when the supplier has less credit
+   */
+  void useCreditInTx(UUID actor, UUID supplierId, UUID purchaseId, long amount) {
+    Instant now = clock.instant();
+    repo.lockSupplier(supplierId);
+    long left = amount;
+    for (UUID noteId : repo.noteIdsOldestFirst(supplierId)) {
+      if (left == 0) break;
+      Note note = repo.lockNote(noteId).orElseThrow();
+      if (note.purchaseId().equals(purchaseId)) continue;
+      long noteDue = repo.lockPurchases(List.of(note.purchaseId())).get(note.purchaseId()).duePaise();
+      long take = Math.min(left, SupplierLedgerRepository.available(note.totalPaise(), note.creditUsedPaise(), noteDue));
+      if (take <= 0) continue;
+      apply(actor, purchaseId, note, take, "Used on a new purchase", now, now);
+      left -= take;
+    }
+    if (left > 0) {
+      throw ApiException.unprocessable("CREDIT_EXCEEDS_AVAILABLE", "The supplier has less credit than asked",
+          Map.of("fields", Map.of("useCreditPaise", "at most " + (amount - left)), "availablePaise", amount - left));
+    }
   }
 }

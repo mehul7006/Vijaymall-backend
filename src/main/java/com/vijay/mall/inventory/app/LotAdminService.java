@@ -88,6 +88,26 @@ public class LotAdminService {
   }
 
   /**
+   * Sets the selling price and MRP of one lot, or clears them (null: the lot sells at the product's price). Audited. For a lot-priced
+   * product the till and the online shop use the new price of the lot that sells next straight away.
+   */
+  @Transactional
+  public Map<String, Object> setLotPrice(UUID actor, UUID lotId, Long pricePaise, Long mrpPaise) {
+    if (pricePaise != null && pricePaise < 0) throw ApiException.validation("pricePaise", "must be 0 or more");
+    if (mrpPaise != null && mrpPaise < 0) throw ApiException.validation("mrpPaise", "must be 0 or more");
+    var lot = inventory.setLotPrice(lotId, pricePaise, mrpPaise);
+    audit.log(actor, "LOT_PRICE", "stock_lot", lotId, "price " + pricePaise + ", mrp " + mrpPaise);
+    boolean[] f = lots.flags(lot.productId());
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("lotId", lotId);
+    out.put("productId", lot.productId());
+    out.put("pricePaise", pricePaise);
+    out.put("mrpPaise", mrpPaise);
+    out.put("lotPriced", f[0]);
+    return out;
+  }
+
+  /**
    * Every day at 03:15 shop time: tells staff about lots that expire within the alert window and, when the admin switched
    * {@code inventory.autoWriteOffExpired} on, writes off lots already past their date.
    */

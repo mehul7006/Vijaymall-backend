@@ -42,6 +42,7 @@ The Paytm settings are on the existing config screen (`GET/PUT /api/v1/admin/con
 | `paytm.settlement.enabled` | BOOLEAN | false | read settlements from the Paytm API (untested) |
 | `paytm.settlement.authStyle` | ENUM CHECKSUM/BEARER | BEARER | how the settlement API is signed in to |
 | `paytm.settlement.token` | SECRET | | bearer token for the settlement API |
+| `paytm.settlement.clientId` | STRING | blank | BEARER style only: sent as the `clientId` header next to the bearer token (Paytm's Settlement Detail API asks for both); blank sends none |
 | `paytm.settlement.baseUrl` | STRING | blank | settlement host override |
 | `paytm.settlement.syncDays` | INT 1..60 | 7 | days each settlement sync reads back |
 
@@ -173,6 +174,21 @@ Matching of a sale line (see `71`, section 4.4 for the order): a machine payment
 
 **UPI on the QR sticker (not the machine).** Such a payment has no payment of ours behind it and no real-time API we know of; it appears only in the settlement. It is matched to a counter UPI line when exactly one line on a `UPI` money account of provider `paytm` has the same amount on the transaction day (India time). Create the sticker as an account `{kind:"UPI", provider:"paytm"}` and tag its counter UPI lines with it. With no candidate, or two candidates, the item becomes an `UNMATCHED_ITEM` exception for a person to resolve. The till cannot confirm a sticker payment at the counter; only a machine payment is confirmed instantly. If the shop sells many equal-amount UPI sales a day, expect those exceptions.
 
+## 4b. Paytm notifications (webhook receiver)
+
+Address to give Paytm (dashboard webhook setting): `https://<your-domain>/api/v1/payments/webhook/paytm`. Public, like the Razorpay one; authenticated by Paytm's checksum with the merchant key. It takes JSON or a form, as flat key/value pairs signed in `CHECKSUMHASH`, or `{head:{signature},body:{...}}` signed over the body text.
+
+Rules (`PaytmNotificationService`):
+- **A notification is a hint, never the truth.** A payment status notification only makes the backend ask Paytm for the real status of that order right now (the order id of a machine sale is the payment id without dashes); the existing state machine decides. A forged or wrong notification cannot mark a payment paid. Polling stays the backup, so a notification that never comes costs nothing.
+- **Our refund queue stays the source of truth.** A refund notification is matched to a refund we already have (by our refund id in `REFID`, else Paytm's `REFUNDID` against the refund's provider reference). Success moves a refund that is not yet `ISSUED` to `ISSUED`; failure only writes a note in `lastError` and leaves the status to our own retry; an `ISSUED` refund never changes; a refund is never created and no money is sent. With no matching refund the notification is linked to the machine payment when the order id is ours, and only recorded.
+- **Everything is kept once, as received** (`paytm_notification`, unique on the SHA-256 of the body): a repeated delivery is answered with the first outcome and not applied again. A wrong checksum is answered 400 `INVALID_SIGNATURE` and kept flagged (`verified=false`, never applied), so a wrong signing rule is visible instead of silently losing notifications. Good notifications are answered 200 even if applying failed (`applied=ERROR`). Limit: 120 a minute, 16 000 characters.
+
+Answer: `200 {"status":"ok","kind","duplicate","applied"}`. `kind`: PAYMENT_STATUS, REFUND, REFUND_ARN, PAYMENT_ARN, DISPUTE, OTHER. `applied`: RECHECKED, RECORDED, REFUND_ISSUED, REFUND_FAILED_NOTED, UNMATCHED, IGNORED, ERROR, NONE.
+
+Admin list (ADMIN only): `GET /api/v1/admin/payments/paytm-notifications?kind=&verified=&page=&size=` -> `{items:[{id, kind, orderId, txnId, status, amountPaise, verified, applied, linkedType, linkedId, raw, receivedAt}], page, size, total, totalExact, hasMore}`. Show a screen with a "refused (wrong checksum)" filter: a growing list of those means the signing rule needs changing. `linkedType` is TERMINAL_PAYMENT or REFUND.
+
+**Unverified:** that Paytm sends any notification for card machine or QR payments (its published pages describe the Payment Status webhook for online checkout and say nothing for machines), the field names, and the checksum rule for notifications (we accept both forms of Paytm's parameter-string signing). Settlement has no Paytm webhook that we found: it is read from the report or the Settlement API.
+
 ## 5. How the Paytm adapter plugs into the generic ports (for the integrator)
 
 Everything Paytm-specific sits behind `com.vijay.mall.payment.paytm.domain.PaytmTerminalService` (`requestSale`, `status`, `cancelPending`, `voidSale`, `testConnection`). `PaytmCardTerminal` (package `payment.paytm.app`) implements the bank's `CardTerminal` port on top of `TerminalPaymentService`, which owns idempotency, the busy rule, polling and expiry:
@@ -237,7 +253,7 @@ Future<TerminalSession> takeMachinePayment(Api api, PayChannel channel, int pais
 2. Wireless/cloud ECR enabled on our MID, and the machine model supports it.
 3. Staging MID, merchant key (16 characters), **channel id**, staging terminal id; production host(s). The default hosts (`https://securestage.paytmpayments.com`, `https://secure.paytmpayments.com`) are a guess from the public documentation; override with `paytm.baseUrl`.
 4. `head.version` (we send `3.1`), the field types in the sale body (amount as a string of paise, `autoAccept` as the string `"true"`), `displayInfo` format (we send a short single line), and the meaning and unit of `timeoutConfig` (not sent unless configured).
-5. Result codes: we handle 0009, 0000, 0010, 0030, 0011, 0404, 0012, 0007, 0333, 0233, 0330, 0182; any other code is shown as "Paytm answered with code ..." and the payment stays UNKNOWN until a status check resolves it. Confirm the full list, and what the void API and a status call return after a void (we treat 0009 or 0000 on void as accepted).
+5. Result codes: we handle 0009, 0000, 0010, 0030, 0011, 0404, 0012, 0007, 0333, 0233, 0330, 0182, 0090 (void failed), 0180 (void not found); any other code is shown as "Paytm answered with code ..." and the payment stays UNKNOWN until a status check resolves it. Confirm the full list, and what the void API and a status call return after a void (we treat 0009 or 0000 on void as accepted).
 6. Field names of the status answer for UPI payer (`payerVpa`/`vpa`/`upiVpa` are all tried) and card fields.
 7. How long an unpaid sale stays on the machine, whether a pending sale can be cancelled by API (we assume it cannot), rate limits for status calls.
 8. Refunds on a later day: how a machine sale maps to the refund API (until then: refund in the Paytm dashboard and record it with the return).
@@ -245,3 +261,6 @@ Future<TerminalSession> takeMachinePayment(Api api, PayChannel channel, int pais
 10. **Settlement matching keys.** That the dashboard report's Order ID for a machine sale equals our merchant transaction id (the payment id without dashes) and that the report carries (or the API gives) the RRN; if not, machine lines fall back to the amount-and-day rule only for UPI and become exceptions for cards. Check one real report before relying on the matching, and whether a settlement report line for a machine sale has status SUCCESS or another word (lines with FAIL, PEND or CANCEL in the status are skipped).
 11. Whether Paytm checks the response `head.checksum` for status/void (we do not verify response signatures).
 12. Live check of the unified flow in the sandbox: start from the generic endpoint on a Paytm channel, pay on the machine, put the session id on a bill, import that day's report and see the line settle.
+13. **Which API family is enabled on our MID.** Paytm's current wireless pages document `POST /edc-integration-service/payment/request` (signed with `head.clientId` + `head.reqHash`, returns a CPay code the cashier enters on the machine, statuses IN_QUEUE, PENDING, COMPLETED, FAILED, EXPIRED, CANCELLED), while this integration sends `/ecr/payment/request` (checksum) and polls `/ecr/V2/payment/status`, which Paytm's Status Enquiry page does document. Ask Paytm which one our account is provisioned for before relying on the sale call.
+14. **Notifications.** Whether Paytm sends any callback for card machine and QR payments or for settlement, to what address, with what payload and signature, and how retries behave (section 4b is built to the published online-gateway shapes only).
+15. **Settlement API.** The Settlement Detail API wants a `clientId` header and a bearer token (set `paytm.settlement.clientId`); it is production only and capped at 20 rows a page.

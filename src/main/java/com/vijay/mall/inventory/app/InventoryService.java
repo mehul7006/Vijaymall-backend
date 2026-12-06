@@ -394,6 +394,12 @@ public class InventoryService {
     return lot.qtyRemaining();
   }
 
+  /** Sets or clears a lot's own selling price and MRP (see {@link LotService#setPrice}). */
+  public com.vijay.mall.inventory.domain.Lot setLotPrice(UUID lotId, Long pricePaise, Long mrpPaise) {
+    if (lots == null) throw new IllegalStateException("lots are not available");
+    return lots.setPrice(lotId, pricePaise, mrpPaise);
+  }
+
   /** The lot the next unit of a product comes from, with the price-change notice; empty without stock (or without lots). */
   public Optional<LotInfo> lotInfo(UUID productId, long pricePaise, long mrpPaise) {
     return lots == null ? Optional.empty() : lots.info(productId, pricePaise, mrpPaise);

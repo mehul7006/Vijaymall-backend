@@ -13,6 +13,7 @@ import com.vijay.mall.label.domain.LabelFields.Alignment;
 import com.vijay.mall.label.domain.LabelTemplate;
 import com.vijay.mall.label.domain.LabelTemplate.BarcodeType;
 import com.vijay.mall.label.domain.PrintJob;
+import com.vijay.mall.label.domain.RollLayout;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import org.springframework.stereotype.Component;
@@ -32,23 +33,33 @@ public class TsplRenderer {
   /** Creates the renderer. */
   public TsplRenderer(GujaratiRenderer gujarati) { this.gujarati = gujarati; }
 
-  /** Renders the job: one label design after another, each ending with {@code PRINT copies,1}. */
+  /**
+   * Renders the job one row of the roll at a time: {@code SIZE} is the whole row (all the labels across the roll), each label is
+   * drawn at its column, and identical rows that follow one another are one {@code PRINT n,1}. With one label across, that is one
+   * block per variant ending with {@code PRINT copies,1}.
+   */
   public byte[] render(PrintJob job) {
     LabelTemplate t = job.template();
     ByteArrayOutputStream out = new ByteArrayOutputStream();
-    for (PrintJob.Entry entry : job.entries()) {
-      line(out, "SIZE " + mm(t.widthMm()) + " mm," + mm(t.heightMm()) + " mm");
+    String size = "SIZE " + mm(Math.round(RollLayout.rowWidthMm(t) * 100) / 100.0) + " mm," + mm(t.heightMm()) + " mm";
+    for (RollLayout.Row row : RollLayout.rows(job)) {
+      line(out, size);
       line(out, "GAP 2 mm,0 mm");
       line(out, "DIRECTION 1,0");
       line(out, "REFERENCE 0,0");
       line(out, "CLS");
-      for (LabelElement e : entry.elements()) {
-        switch (e) {
-          case LabelElement.Text x -> text(out, x, job.dpi());
-          case LabelElement.Barcode b -> barcode(out, b, job.dpi());
+      for (int c = 0; c < row.entries().size(); c++) {
+        int entry = row.entries().get(c);
+        if (entry < 0) continue;
+        int dx = dots(RollLayout.columnXMm(t, c), job.dpi());
+        for (LabelElement e : job.entries().get(entry).elements()) {
+          switch (e) {
+            case LabelElement.Text x -> text(out, x, job.dpi(), dx);
+            case LabelElement.Barcode b -> barcode(out, b, job.dpi(), dx);
+          }
         }
       }
-      line(out, "PRINT " + entry.copies() + ",1");
+      line(out, "PRINT " + row.repeat() + ",1");
     }
     return out.toByteArray();
   }
@@ -57,8 +68,8 @@ public class TsplRenderer {
 
   private static void line(ByteArrayOutputStream out, String text) { out.writeBytes((text + "\r\n").getBytes(StandardCharsets.ISO_8859_1)); }
 
-  private void text(ByteArrayOutputStream out, LabelElement.Text t, int dpi) {
-    int x = dots(t.xMm(), dpi);
+  private void text(ByteArrayOutputStream out, LabelElement.Text t, int dpi, int dx) {
+    int x = dots(t.xMm(), dpi) + dx;
     int y = dots(t.yMm(), dpi);
     int boxW = dots(t.widthMm(), dpi);
     if (t.gujarati()) {
@@ -81,10 +92,10 @@ public class TsplRenderer {
     line(out, "TEXT " + left + "," + y + ",\"" + font[0] + "\",0,1,1,\"" + text + "\"");
   }
 
-  private void barcode(ByteArrayOutputStream out, LabelElement.Barcode b, int dpi) {
+  private void barcode(ByteArrayOutputStream out, LabelElement.Barcode b, int dpi, int dx) {
     BitMatrix bits = BarcodeBits.encode(b.type(), b.payload());
     int module = moduleDots(b, bits, dpi);
-    int x = alignedX(dots(b.xMm(), dpi), dots(b.widthMm(), dpi), module * bits.getWidth(), Alignment.CENTER);
+    int x = alignedX(dots(b.xMm(), dpi) + dx, dots(b.widthMm(), dpi), module * bits.getWidth(), Alignment.CENTER);
     int y = dots(b.yMm(), dpi);
     if (b.type() == BarcodeType.QR) {
       line(out, "QRCODE " + x + "," + y + ",M," + Math.min(10, module) + ",A,0,\"" + ascii(b.payload()) + "\"");

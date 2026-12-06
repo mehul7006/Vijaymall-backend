@@ -86,6 +86,8 @@ public class PurchaseService {
    * GST mode (default from the shop setting {@code purchase.gstMode}), a document discount (percent wins when above zero), freight with its
    * GST percent, {@code roundToRupee}, the total the app expects ({@code expectedTotalPaise}, refused when different from the server's),
    * and the payment made now (status PAID, PARTIAL or PENDING, paid amount, mode, reference, money account) and the due date.
+   * {@code useCreditPaise} pays that much of the bill with the supplier's credit notes (oldest first); the payment status and paid amount
+   * then describe the money paid for what is left (total minus the credit used).
    */
   @Schema(name = "PurchaseInput")
   public record Input(UUID supplierId, @Size(max = 120) String supplierName, @Size(max = 60) String invoiceNo, @Size(max = 200) String note,
@@ -94,7 +96,17 @@ public class PurchaseService {
                       @Size(max = 2) String supplierStateCode, @Size(max = 12) String gstMode, BigDecimal docDiscountPercent, Long docDiscountPaise,
                       Long freightPaise, Integer freightGstPercent, Boolean roundToRupee, Long expectedTotalPaise,
                       @Size(max = 10) String paymentStatus, Long paidPaise, @Size(max = 10) String paymentMode, LocalDate dueDate,
-                      @Size(max = 80) String paymentRef, UUID moneyAccountId) {
+                      @Size(max = 80) String paymentRef, UUID moneyAccountId, Long useCreditPaise) {
+    /** Without credit use. */
+    public Input(UUID supplierId, String supplierName, String invoiceNo, String note, List<ItemInput> items, LocalDate invoiceDate,
+                 LocalDate receivedDate, String attachmentNote, String supplierPhone, String supplierGstin, String supplierStateCode, String gstMode,
+                 BigDecimal docDiscountPercent, Long docDiscountPaise, Long freightPaise, Integer freightGstPercent, Boolean roundToRupee,
+                 Long expectedTotalPaise, String paymentStatus, Long paidPaise, String paymentMode, LocalDate dueDate, String paymentRef,
+                 UUID moneyAccountId) {
+      this(supplierId, supplierName, invoiceNo, note, items, invoiceDate, receivedDate, attachmentNote, supplierPhone, supplierGstin,
+          supplierStateCode, gstMode, docDiscountPercent, docDiscountPaise, freightPaise, freightGstPercent, roundToRupee, expectedTotalPaise,
+          paymentStatus, paidPaise, paymentMode, dueDate, paymentRef, moneyAccountId, null);
+    }
   }
 
   /**
@@ -150,7 +162,7 @@ public class PurchaseService {
   @Schema(name = "PurchaseLookup")
   public record Lookup(UUID productId, String name, @GstRateJson BigDecimal gstPercent, String hsn, long mrpPaise, long pricePaise, int qtyOnHand,
                        BigDecimal lastPurchaseCostPaise, BigDecimal lastLandedUnitCostPaise, String lastSupplierName, LocalDate lastInvoiceDate,
-                       UUID lastPurchaseId, String gstSource, String gstVerification) {}
+                       UUID lastPurchaseId, String gstSource, String gstVerification, boolean lotPriced) {}
 
   /** One earlier purchase of a product. */
   @Schema(name = "PurchasePriceView")
@@ -180,7 +192,24 @@ public class PurchaseService {
   /** Rs 10 lakh per unit: anything above is a typing mistake */
   public static final long MAX_UNIT_COST = 1_000_000_00L;
   /** The payment modes. */
-  public static final Set<String> MODES = Set.of("CASH", "UPI", "CARD", "BANK", "CHEQUE");
+  public static final Set<String> MODES = Set.of("CASH", "UPI", "CARD", "BANK", "CHEQUE", "NEFT", "RTGS", "IMPS");
+
+  /** Text of the 400 for a bad payment mode. */
+  static final String MODE_HELP = "CASH, UPI, CARD, BANK, CHEQUE, NEFT, RTGS or IMPS";
+
+  private com.vijay.mall.payment.app.MoneyAccountService accounts;
+
+  /** Optional (plain unit tests run without it): checks and defaults the money account of a payment. */
+  @Autowired(required = false)
+  void setAccounts(com.vijay.mall.payment.app.MoneyAccountService accounts) { this.accounts = accounts; }
+
+  /**
+   * The money account a payment of this mode is booked to: see {@code MoneyAccountService.paymentAccount}. A cheque, UPI, NEFT, RTGS or IMPS payment is a debit in
+   * the chosen bank account's ledger; cash goes to the cash ledger.
+   */
+  public java.util.UUID paymentAccount(String mode, java.util.UUID requested, String field) {
+    return accounts == null ? requested : accounts.paymentAccount(mode, requested, field);
+  }
   private static final Pattern HSN = Pattern.compile("^[0-9]{4,8}$");
   private static final int PAYABLE_SUPPLIERS = 200;
 
@@ -200,6 +229,12 @@ public class PurchaseService {
   /** Optional (plain unit tests run without it): the GST master, which fills a blank rate or HSN of a purchase line. */
   @Autowired(required = false)
   void setGst(GstService gst) { this.gst = gst; }
+
+  /** The supplier credit (it needs this service too, so it is looked up lazily); null in plain unit tests. */
+  private SupplierCreditService creditService;
+
+  @Autowired(required = false)
+  void setCreditService(@org.springframework.context.annotation.Lazy SupplierCreditService creditService) { this.creditService = creditService; }
 
   /**
    * Creates the service. The transaction template lets {@code receive} catch a duplicate-key failure outside the transaction; {@code ops}
@@ -399,7 +434,10 @@ public class PurchaseService {
 
     UUID id = UUID.randomUUID();
     var now = clock.instant();
-    PaymentPlan pay = paymentPlan(in, math.totalPaise());
+    long creditUse = money(in.useCreditPaise(), "useCreditPaise");
+    if (creditUse > math.totalPaise()) throw ApiException.validation("useCreditPaise", "at most the total (" + math.totalPaise() + ")");
+    if (creditUse > 0 && creditService == null) throw ApiException.validation("useCreditPaise", "credit use is not available");
+    PaymentPlan pay = paymentPlan(in, math.totalPaise() - creditUse);
     LocalDate dueDate = dueDate(in.dueDate(), invoiceDate, supplier);
     List<Line> lines = new ArrayList<>();
     for (int i = 0; i < items.size(); i++) lines.add(line(items.get(i), mathLines.get(i), math.lines().get(i), basis.get(items.get(i).productId())));
@@ -408,8 +446,9 @@ public class PurchaseService {
         math.taxablePaise(), math.cgstPaise(), math.sgstPaise(), math.igstPaise(), math.cessPaise(), freight, freightRate, math.freightGstPaise(),
         math.roundOffPaise(), math.totalPaise(), dueDate, pay.paid(), 0, 0, null, AdminOps.fingerprint(in), actor, now, null, null);
     PurchaseRepository.Payment first = pay.paid() == 0 ? null
-        : new PurchaseRepository.Payment(UUID.randomUUID(), id, pay.paid(), pay.mode(), pay.reference(), "", in.moneyAccountId(), now, actor, now);
+        : new PurchaseRepository.Payment(UUID.randomUUID(), id, pay.paid(), pay.mode(), pay.reference(), "", paymentAccount(pay.mode(), in.moneyAccountId(), "moneyAccountId"), now, actor, now);
     repo.insert(header, idemKey, lines, first);
+    if (creditUse > 0) creditService.useCreditInTx(actor, supplier.id(), id, creditUse);
 
     applyToVariants(actor, id, items);
     receiveStock(actor, id, lines, receivedDate);
@@ -481,7 +520,7 @@ public class PurchaseService {
     };
     String ref = text(in.paymentRef());
     String mode = text(in.paymentMode()).toUpperCase(Locale.ROOT);
-    if (paid > 0 && !MODES.contains(mode)) throw ApiException.validation("paymentMode", "CASH, UPI, CARD, BANK or CHEQUE");
+    if (paid > 0 && !MODES.contains(mode)) throw ApiException.validation("paymentMode", MODE_HELP);
     return new PaymentPlan(paid, mode, ref);
   }
 
@@ -531,7 +570,7 @@ public class PurchaseService {
 
   private PurchaseView doPay(UUID actor, UUID purchaseId, PaymentInput in) {
     String mode = text(in.mode()).toUpperCase(Locale.ROOT);
-    if (!MODES.contains(mode)) throw ApiException.validation("mode", "CASH, UPI, CARD, BANK or CHEQUE");
+    if (!MODES.contains(mode)) throw ApiException.validation("mode", MODE_HELP);
     String reference = text(in.reference());
     String note = text(in.note());
     var now = clock.instant();
@@ -544,7 +583,7 @@ public class PurchaseService {
       throw ApiException.unprocessable("PAYMENT_EXCEEDS_DUE", "The payment is more than the amount due",
           Map.of("fields", Map.of("amountPaise", "at most " + h.duePaise()), "duePaise", h.duePaise()));
     }
-    repo.insertPayment(new PurchaseRepository.Payment(UUID.randomUUID(), purchaseId, in.amountPaise(), mode, reference, note, in.moneyAccountId(),
+    repo.insertPayment(new PurchaseRepository.Payment(UUID.randomUUID(), purchaseId, in.amountPaise(), mode, reference, note, paymentAccount(mode, in.moneyAccountId(), "moneyAccountId"),
         in.paidAt() == null ? now : in.paidAt(), actor, now));
     repo.addPaid(purchaseId, in.amountPaise());
     audit.log(actor, "PURCHASE_PAYMENT", "purchase", purchaseId, mode + " " + in.amountPaise() + " " + reference);
@@ -602,7 +641,7 @@ public class PurchaseService {
     PriceRow last = repo.priceHistory(productId, 1).stream().findFirst().orElse(null);
     return new Lookup(productId, p.nameEn(), rate, hsn, p.mrpPaise(), p.pricePaise(),
         p.qtyOnHand(), last == null ? null : PurchaseMath.plain(last.unitCostPaise()), last == null ? null : last.landedUnitCost(), last == null ? null : last.supplierName(),
-        last == null ? null : last.invoiceDate(), last == null ? null : last.purchaseId(), source, verification);
+        last == null ? null : last.invoiceDate(), last == null ? null : last.purchaseId(), source, verification, repo.lotPriced(productId));
   }
 
   /** The last {@code limit} (1 to 100) purchases of a product, newest first, with each supplier's cost. */

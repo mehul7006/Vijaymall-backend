@@ -33,6 +33,10 @@ public class AdminLotController {
   @Schema(name = "LotWriteOffBody")
   public record WriteOffBody(@Size(max = 200) String reason) {}
 
+  /** Body of {@code PUT /admin/stock/lots/{id}/price}: the lot's own selling price and MRP; null (or left out) uses the product's. */
+  @Schema(name = "LotPriceBody")
+  public record LotPriceBody(Long pricePaise, Long mrpPaise) {}
+
   private final LotReportService reports;
   private final LotAdminService admin;
 
@@ -83,6 +87,12 @@ public class AdminLotController {
   @PutMapping("/api/v1/admin/variants/{id}/lot-settings")
   public Map<String, Object> lotSettings(@PathVariable UUID id, @Valid @RequestBody LotSettingsBody body) {
     return admin.setFlags(CurrentUser.id(), id, body.lotPriced(), body.trackExpiry());
+  }
+
+  /** Sets or clears the selling price and MRP of one lot (used when the product is lot priced). */
+  @PutMapping("/api/v1/admin/stock/lots/{id}/price")
+  public Map<String, Object> lotPrice(@PathVariable UUID id, @RequestBody LotPriceBody body) {
+    return admin.setLotPrice(CurrentUser.id(), id, body.pricePaise(), body.mrpPaise());
   }
 
   /** Writes the stock left in a lot off (expired or spoiled). */

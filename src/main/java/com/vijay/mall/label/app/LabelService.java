@@ -17,6 +17,7 @@ import com.vijay.mall.label.domain.LabelTemplate.BarcodeType;
 import com.vijay.mall.label.domain.LabelTemplate.Kind;
 import com.vijay.mall.label.domain.PackSize;
 import com.vijay.mall.label.domain.PrintJob;
+import com.vijay.mall.label.domain.RollLayout;
 import com.vijay.mall.label.domain.SheetLayout;
 import com.vijay.mall.label.infra.LabelHistoryRepository;
 import com.vijay.mall.label.render.EscPosRenderer;
@@ -159,6 +160,9 @@ public class LabelService {
     if (t.kind() == Kind.SHEET && req.mode() != Mode.PDF && req.mode() != Mode.JSON) {
       throw ApiException.validation("mode", "sheet templates print as PDF or JSON; thermal printer languages need a THERMAL template");
     }
+    if (t.kind() == Kind.THERMAL && t.columns() > 1 && req.mode() == Mode.ESCPOS) {
+      throw ApiException.validation("mode", "a roll with " + t.columns() + " labels across prints as PDF, TSPL, ZPL or JSON; ESC/POS receipt printers print one label at a time");
+    }
     int start = startPosition(t, req.startPosition());
     List<Item> items = req.items();
     if (items == null || items.isEmpty() || items.size() > MAX_ITEMS) throw ApiException.validation("items", "1 to " + MAX_ITEMS + " variants");
@@ -269,7 +273,7 @@ public class LabelService {
   private Printed render(PrintJob job, Mode mode) {
     int labels = job.totalLabels();
     boolean sheet = job.template().kind() == Kind.SHEET;
-    int pages = sheet ? SheetLayout.pages(job.template(), job.startPosition(), labels) : labels;
+    int pages = sheet ? SheetLayout.pages(job.template(), job.startPosition(), labels) : RollLayout.rowCount(job.template(), labels);
     return switch (mode) {
       case PDF -> new Printed(mode, pdf.render(job), null, labels, pages);
       case TSPL -> new Printed(mode, tspl.render(job), null, labels, pages);

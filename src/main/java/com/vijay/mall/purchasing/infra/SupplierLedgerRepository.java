@@ -138,6 +138,14 @@ public class SupplierLedgerRepository {
         .param("a", amount).param("id", purchaseId).update() == 1;
   }
 
+  /** The debit notes of a supplier that may still hold credit, oldest first (the caller checks what is really available under lock). */
+  public List<UUID> noteIdsOldestFirst(UUID supplierId) {
+    return jdbc.sql("""
+        select r.id from purchase_return r join purchase p on p.id = r.purchase_id
+        where p.supplier_id = :s and p.due_paise < 0 and r.credit_used_paise < r.total_paise
+        order by r.created_at, r.id""").param("s", supplierId).query(UUID.class).list();
+  }
+
   /** Adds to what a debit note has given as credit. */
   public void addNoteCreditUsed(UUID noteId, long amount) {
     jdbc.sql("update purchase_return set credit_used_paise = credit_used_paise + :a where id = :id").param("a", amount).param("id", noteId).update();

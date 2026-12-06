@@ -275,6 +275,28 @@ public class LotService {
     return out;
   }
 
+  /**
+   * Sets or clears (null) a lot's own selling price and MRP. A lot-priced product whose current lot this is gets the new price at once;
+   * every open screen is told so the counter and the online catalog pick it up.
+   *
+   * @return the lot as it is now
+   * @throws com.vijay.mall.common.error.ApiException 404 unknown lot; 400 when the price is above the MRP that applies
+   */
+  @Transactional
+  public Lot setPrice(UUID lotId, Long pricePaise, Long mrpPaise) {
+    Lot lot = repo.lockLot(lotId).orElseThrow(() -> com.vijay.mall.common.error.ApiException.notFound("Lot"));
+    long mrp = mrpPaise != null ? mrpPaise : repo.productPrice(lot.productId())[1];
+    if (pricePaise != null && mrp > 0 && pricePaise > mrp) {
+      throw com.vijay.mall.common.error.ApiException.validation("pricePaise", "cannot be above the MRP (" + mrp + ")");
+    }
+    Instant now = clock.instant();
+    repo.setLotPrice(lotId, pricePaise, mrpPaise);
+    resync(Set.of(lot.productId()), now);
+    if (events != null) events.publishEvent(new CatalogChanged(CatalogChanged.CATALOG, now));
+    return new Lot(lot.id(), lot.productId(), lot.receivedAt(), lot.qtyReceived(), lot.qtyRemaining(), lot.unitCost(), lot.costKnown(), mrpPaise, pricePaise,
+        lot.batchNo(), lot.expiryDate(), lot.source());
+  }
+
   /** One lot with its stock locked until the transaction ends. */
   @Transactional
   public Optional<Lot> lockLot(UUID lotId) { return repo.lockLot(lotId); }

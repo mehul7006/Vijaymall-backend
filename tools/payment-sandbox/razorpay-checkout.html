@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Razorpay test checkout</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
+  label { display: block; margin-top: .8rem; font-weight: 600; }
+  input { width: 100%; padding: .5rem; font: inherit; box-sizing: border-box; }
+  button { margin-top: 1rem; padding: .6rem 1.2rem; font: inherit; cursor: pointer; }
+  pre { background: #f3f3f3; padding: .8rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  .note { color: #555; }
+</style>
+</head>
+<body>
+<h1>Razorpay test checkout</h1>
+<p class="note">Developer tool for Razorpay <b>test mode</b> only (key id starts with <code>rzp_test_</code>). Open this file in a browser, paste the three values
+from the <code>paymentSession.payload</code> of the order the backend returned, and pay with Razorpay's test card
+<code>4111 1111 1111 1111</code>, any future expiry, any CVV, OTP <code>1234</code> if asked (UPI test id <code>success@razorpay</code>).</p>
+<label>keyId <input id="key" placeholder="rzp_test_..."></label>
+<label>razorpayOrderId <input id="order" placeholder="order_..."></label>
+<label>amountPaise <input id="amount" type="number" placeholder="12500"></label>
+<button id="pay">Pay</button>
+<pre id="out"></pre>
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script>
+  const out = document.getElementById('out');
+  document.getElementById('pay').onclick = () => {
+    const key = document.getElementById('key').value.trim(), order = document.getElementById('order').value.trim(), amount = Number(document.getElementById('amount').value);
+    if (!key.startsWith('rzp_test_')) { out.textContent = 'Use a rzp_test_ key. This page refuses live keys.'; return; }
+    const rzp = new Razorpay({
+      key, order_id: order, amount, currency: 'INR', name: 'Vijay Super Mall (test)',
+      handler: r => {
+        out.textContent = 'Paid at Razorpay (test).\n\npayment id: ' + r.razorpay_payment_id + '\n\n'
+          + 'Razorpay cannot reach your laptop, so deliver the webhook yourself (use the SAME secret saved in admin config as razorpay.webhookSecret):\n\n'
+          + 'node razorpay-sim.js webhook --url http://localhost:8080/api/v1/payments/webhook/razorpay --secret <webhookSecret> --event captured '
+          + '--order ' + order + ' --amount ' + amount + ' --payment ' + r.razorpay_payment_id;
+      }
+    });
+    rzp.on('payment.failed', r => { out.textContent = 'Payment failed: ' + (r.error && r.error.description); });
+    rzp.open();
+  };
+</script>
+</body>
+</html>

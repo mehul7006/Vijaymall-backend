@@ -2,6 +2,7 @@ package com.vijay.mall.payment.infra;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -12,6 +13,9 @@ import org.springframework.data.repository.query.Param;
 
 /** Spring Data access to the {@code refund} table, including the queue operations (claim, requeue). */
 interface RefundJpa extends JpaRepository<RefundEntity, UUID> {
+  /** The refund the provider knows under this refund reference. */
+  Optional<RefundEntity> findFirstByProviderRef(String providerRef);
+
   /** What has been or will be paid back for a payment; automatic refunds of other (wrong or duplicate) provider payments do not count. */
   @Query("select coalesce(sum(r.amountPaise), 0) from RefundEntity r where r.paymentId = :payment and r.status <> 'FAILED' and r.providerPaymentRef is null")
   long committedTo(@Param("payment") UUID paymentId);

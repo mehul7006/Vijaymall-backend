@@ -10,6 +10,7 @@ import com.vijay.mall.label.domain.LabelLayout;
 import com.vijay.mall.label.domain.LabelTemplate;
 import com.vijay.mall.label.domain.LabelTemplate.BarcodeType;
 import com.vijay.mall.label.domain.LabelTemplate.Kind;
+import com.vijay.mall.label.domain.RollLayout;
 import com.vijay.mall.label.infra.LabelTemplateRepository;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -26,6 +27,20 @@ public class LabelTemplateService {
   public static final double MIN_MM = 10;
   /** Largest label side, in millimetres. */
   public static final double MAX_MM = 200;
+  /**
+   * Narrowest THERMAL row (all the labels across the roll with their gaps): the smallest roll the shop's 4-inch desktop printer
+   * (TSC TA220, 203 dpi) can feed is 20 mm wide.
+   */
+  public static final double THERMAL_MIN_WIDTH_MM = 20;
+  /**
+   * Widest THERMAL row: the print head of a 4-inch desktop printer (TSC TA220 and the like) prints 108 mm across, so anything
+   * wider would be cut off on the right.
+   */
+  public static final double THERMAL_MAX_WIDTH_MM = 108;
+  /** Most labels side by side on a thermal roll (1-up, 2-up or 3-up rolls). */
+  public static final int THERMAL_MAX_ACROSS = 3;
+  /** Largest gap between labels across a thermal roll, and largest left margin, in millimetres. */
+  public static final double THERMAL_MAX_GAP_MM = 10;
   /** Longest template name. */
   public static final int MAX_NAME = 60;
   /** The font size used when a request leaves it out or sends 0. */
@@ -124,8 +139,7 @@ public class LabelTemplateService {
     BarcodeType type = in.barcodeType() == null ? BarcodeType.EAN13 : in.barcodeType();
     if (in.fields() == null) throw ApiException.validation("fields", "required");
     LabelFields f = fields(in.fields());
-    LabelTemplate t = in.kind() == Kind.THERMAL ? new LabelTemplate(id, name, Kind.THERMAL, w, h, 1, 1, 0, 0, 0, 0, type, f, false)
-        : sheet(id, name, w, h, in, type, f);
+    LabelTemplate t = in.kind() == Kind.THERMAL ? thermal(id, name, w, h, in, type, f) : sheet(id, name, w, h, in, type, f);
     LabelLayout.Layout layout = LabelLayout.layout(t, sample(t));
     if (!layout.fits()) {
       throw ApiException.validation("fields", String.format(Locale.ROOT,
@@ -148,6 +162,28 @@ public class LabelTemplateService {
     if (in.pricePerUnit() && !in.price()) throw ApiException.validation("fields.pricePerUnit", "the price per unit needs the selling price (price) to be on");
     return new LabelFields(in.shopName(), in.productName(), in.packSize(), in.mrp(), in.price(), in.packedOn(), in.bestBefore(), in.batchNo(),
         in.pricePerUnit(), font, in.alignment());
+  }
+
+  /**
+   * A roll template: {@code columns} labels side by side (1 to 3), {@code gapXMm} apart, the first {@code marginLeftMm} from the
+   * roll's left edge. The whole row must fit the printer's print width. Rows, the gap down and the top margin do not apply (the
+   * printer finds the gap between rows itself).
+   */
+  private static LabelTemplate thermal(UUID id, String name, double w, double h, Input in, BarcodeType type, LabelFields f) {
+    int across = in.columns() == null ? 1 : in.columns();
+    if (across < 1 || across > THERMAL_MAX_ACROSS) throw ApiException.validation("columns", "1 to " + THERMAL_MAX_ACROSS + " labels across the roll");
+    double gap = across == 1 ? 0 : range("gapXMm", in.gapXMm(), THERMAL_MAX_GAP_MM);
+    double left = across == 1 ? 0 : range("marginLeftMm", in.marginLeftMm(), THERMAL_MAX_GAP_MM);
+    LabelTemplate t = new LabelTemplate(id, name, Kind.THERMAL, w, h, across, 1, gap, 0, left, 0, type, f, false);
+    double row = RollLayout.rowWidthMm(t);
+    if (row < THERMAL_MIN_WIDTH_MM - 1e-6 || row > THERMAL_MAX_WIDTH_MM + 1e-6) {
+      String what = across == 1 ? "a thermal roll label must be" : String.format(Locale.ROOT,
+          "%d labels across with their gaps and margin take %.1f mm; the row must be", across, row);
+      throw ApiException.validation(across == 1 ? "widthMm" : "columns", String.format(Locale.ROOT,
+          "%s %.0f to %.0f mm wide (the label printer prints at most %.0f mm across)", what, THERMAL_MIN_WIDTH_MM, THERMAL_MAX_WIDTH_MM,
+          THERMAL_MAX_WIDTH_MM));
+    }
+    return t;
   }
 
   private static LabelTemplate sheet(UUID id, String name, double w, double h, Input in, BarcodeType type, LabelFields f) {

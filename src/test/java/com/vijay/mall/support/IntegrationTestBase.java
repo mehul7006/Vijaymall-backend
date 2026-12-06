@@ -39,6 +39,7 @@ public abstract class IntegrationTestBase {
     r.add("spring.datasource.url", PG::getJdbcUrl);
     r.add("spring.datasource.username", PG::getUsername);
     r.add("spring.datasource.password", PG::getPassword);
+    r.add("app.bank.require-account", () -> "false"); // older tests pay by bank without naming an account; BankLedgerIT switches the rule on
     r.add("app.rate-limit.otp-per-ip-hour", () -> 100000); // every test logs in from the same address
     r.add("app.rate-limit.api-per-minute", () -> 100000);
     r.add("app.rate-limit.otp-per-email-hour", () -> 100000); // the admin signs in again in nearly every test

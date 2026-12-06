@@ -83,7 +83,7 @@ public class ReportService {
   /** Today's figures in the shop's time zone, cached for 30 seconds. */
   @Transactional(readOnly = true)
   public Dashboard dashboard() {
-    LocalDate today = clock.instant().atZone(SHOP).toLocalDate();
+     LocalDate today = clock.instant().atZone(SHOP).toLocalDate();
     return caches == null ? compute(today) : caches.get(AppCaches.Name.DASHBOARD, today, () -> compute(today));
   }
 

@@ -11,6 +11,7 @@ import com.vijay.mall.purchasing.infra.PurchaseRepository;
 import com.vijay.mall.purchasing.infra.PurchaseRepository.Line;
 import com.vijay.mall.purchasing.infra.PurchaseReturnRepository;
 import com.vijay.mall.purchasing.infra.PurchaseReturnRepository.Amounts;
+import com.vijay.mall.purchasing.infra.PurchaseReturnRepository.Settlement;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -27,6 +28,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -46,20 +48,34 @@ public class PurchaseReturnService {
   @Schema(name = "PurchaseReturnItemInput")
   public record ItemInput(@NotNull UUID purchaseItemId, @Min(1) int qty) {}
 
-  /** A return to record: the lines and why. */
+  /**
+   * A return to record: the lines and why, and how the supplier settles what the return gives back beyond what is still owed on the delivery.
+   * {@code settleMode} CREDIT_NOTE (the default) keeps it as credit for the next payment to this supplier; CASH, UPI, BANK and the other payment
+   * modes record that the supplier paid it back now (into {@code moneyAccountId}, or the mode's default account). What the delivery still owed
+   * is always reduced first.
+   */
   @Schema(name = "PurchaseReturnInput")
-  public record Input(@NotEmpty @Size(max = PurchaseService.MAX_LINES) List<@Valid ItemInput> items, @NotBlank @Size(max = 200) String reason) {}
+  public record Input(@NotEmpty @Size(max = PurchaseService.MAX_LINES) List<@Valid ItemInput> items, @NotBlank @Size(max = 200) String reason,
+                      @Size(max = 20) String settleMode, UUID moneyAccountId, @Size(max = 80) String reference) {
+    /** A return kept as credit (the old body). */
+    public Input(List<ItemInput> items, String reason) { this(items, reason, null, null, null); }
+  }
 
   /** A returned line with the credit it gives, in paise. */
   @Schema(name = "PurchaseReturnItemView")
   public record ItemView(UUID purchaseItemId, UUID productId, String name, int qty, long taxablePaise, long cgstPaise, long sgstPaise, long igstPaise,
                          long cessPaise, long totalPaise) {}
 
-  /** A debit note. {@code totalPaise} is the credit including GST. */
+  /**
+   * A debit note. {@code totalPaise} is the credit including GST. It was settled as: {@code dueReducedPaise} taken off what the delivery still
+   * owed, {@code refundedPaise} paid back by the supplier in {@code settleMode} (when that is not CREDIT_NOTE) and {@code creditKeptPaise} kept
+   * as credit for the next payment to the supplier.
+   */
   @Schema(name = "PurchaseReturnView")
   public record ReturnView(UUID id, UUID purchaseId, UUID supplierId, String supplierName, String invoiceNo, String noteNo, String reason,
                            long taxablePaise, long cgstPaise, long sgstPaise, long igstPaise, long cessPaise, long totalPaise, UUID createdBy,
-                           Instant createdAt, List<ItemView> items) {}
+                           Instant createdAt, List<ItemView> items, String settleMode, Long dueReducedPaise, long refundedPaise,
+                           Long creditKeptPaise) {}
 
   private final PurchaseRepository purchases;
   private final PurchaseReturnRepository repo;
@@ -69,6 +85,12 @@ public class PurchaseReturnService {
   private final TransactionTemplate tx;
   private final Clock clock;
   private final AdminOps ops;
+
+  private SupplierCreditService supplierCredit;
+
+  /** Optional (plain unit tests run without it): a return the supplier pays back at once is recorded as a refund. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setSupplierCredit(SupplierCreditService supplierCredit) { this.supplierCredit = supplierCredit; }
 
   /** Creates the service. */
   public PurchaseReturnService(PurchaseRepository purchases, PurchaseReturnRepository repo, InventoryService inventory, CatalogService catalog,
@@ -99,7 +121,12 @@ public class PurchaseReturnService {
   private ReturnView doCreate(UUID actor, String idemKey, UUID purchaseId, Input in) {
     String reason = in.reason().strip();
     List<ItemInput> asked = in.items();
-    purchases.findForUpdate(purchaseId).orElseThrow(() -> ApiException.notFound("Purchase"));
+    String settleMode = in.settleMode() == null || in.settleMode().isBlank() ? SupplierCreditService.CREDIT_NOTE : in.settleMode().strip().toUpperCase(Locale.ROOT);
+    boolean refundNow = !SupplierCreditService.CREDIT_NOTE.equals(settleMode);
+    if (refundNow && !PurchaseService.MODES.contains(settleMode)) throw ApiException.validation("settleMode", "must be CREDIT_NOTE or " + PurchaseService.MODE_HELP);
+    if (refundNow && supplierCredit == null) throw ApiException.validation("settleMode", "refunds are not available");
+    var header = purchases.findForUpdate(purchaseId).orElseThrow(() -> ApiException.notFound("Purchase"));
+    long dueBefore = header.duePaise();
     Map<UUID, Line> lines = new HashMap<>();
     purchases.lines(purchaseId).forEach(l -> lines.put(l.id(), l));
     Set<UUID> seen = new HashSet<>();
@@ -135,7 +162,20 @@ public class PurchaseReturnService {
       inventory.returnToSupplier(item.productId(), item.qty(), purchaseId, id, actor);
     }
     purchases.addReturned(purchaseId, total.totalPaise());
-    audit.log(actor, "PURCHASE_RETURN", "purchase", purchaseId, noteNo + " credit=" + total.totalPaise() + " " + reason);
+    // what the delivery still owed is reduced first; only the rest is credit, kept for the next payment or paid back now
+    long dueReduced = Math.max(0, Math.min(total.totalPaise(), dueBefore));
+    long creditPart = total.totalPaise() - dueReduced;
+    long refunded = 0;
+    UUID refundId = null;
+    if (refundNow && creditPart > 0) {
+      var refund = supplierCredit.refundInTx(actor, header.supplierId(), new SupplierCreditService.RefundInput(creditPart, settleMode,
+          in.reference() == null ? noteNo : in.reference(), null, in.moneyAccountId()), purchaseId);
+      refunded = creditPart;
+      refundId = refund.id();
+    }
+    repo.settle(id, new Settlement(refunded > 0 ? settleMode : SupplierCreditService.CREDIT_NOTE, dueReduced, refunded, refundId));
+    audit.log(actor, "PURCHASE_RETURN", "purchase", purchaseId, noteNo + " credit=" + total.totalPaise() + " dueReduced=" + dueReduced
+        + (refunded > 0 ? " refunded=" + refunded + " " + settleMode : "") + " " + reason);
     return get(id);
   }
 
@@ -177,13 +217,17 @@ public class PurchaseReturnService {
   private List<ReturnView> views(List<PurchaseReturnRepository.Return> returns) {
     Map<UUID, List<PurchaseReturnRepository.Item>> items = repo.itemsOf(returns.stream().map(PurchaseReturnRepository.Return::id).toList());
     Map<UUID, String> names = catalog.names(items.values().stream().flatMap(List::stream).map(PurchaseReturnRepository.Item::productId).distinct().toList());
+    Map<UUID, Settlement> settled = repo.settlementsOf(returns.stream().map(PurchaseReturnRepository.Return::id).toList());
     return returns.stream().map(r -> {
       Amounts a = r.amounts();
+      Settlement s = settled.getOrDefault(r.id(), new Settlement(SupplierCreditService.CREDIT_NOTE, null, 0, null));
+      Long kept = s.dueReducedPaise() == null ? null : a.totalPaise() - s.dueReducedPaise() - s.refundedPaise();
       List<ItemView> lines = items.getOrDefault(r.id(), List.of()).stream().map(i -> new ItemView(i.purchaseItemId(), i.productId(),
           names.getOrDefault(i.productId(), "?"), i.qty(), i.amounts().taxablePaise(), i.amounts().cgstPaise(), i.amounts().sgstPaise(),
           i.amounts().igstPaise(), i.amounts().cessPaise(), i.amounts().totalPaise())).toList();
       return new ReturnView(r.id(), r.purchaseId(), r.supplierId(), r.supplierName(), r.invoiceNo(), r.noteNo(), r.reason(), a.taxablePaise(),
-          a.cgstPaise(), a.sgstPaise(), a.igstPaise(), a.cessPaise(), a.totalPaise(), r.createdBy(), r.createdAt(), lines);
+          a.cgstPaise(), a.sgstPaise(), a.igstPaise(), a.cessPaise(), a.totalPaise(), r.createdBy(), r.createdAt(), lines, s.mode(),
+          s.dueReducedPaise(), s.refundedPaise(), kept);
     }).toList();
   }
 }

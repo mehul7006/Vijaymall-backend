@@ -7,6 +7,8 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Map;
+import java.util.TreeMap;
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -56,6 +58,31 @@ public final class PaytmChecksum {
     } catch (RuntimeException e) {
       return false;
     }
+  }
+
+  /**
+   * The string Paytm's checksum library signs for a flat set of fields (a notification's key/value pairs): the values in the order of
+   * their sorted keys, a missing or {@code "null"} value as empty, separated by {@code "|"}; {@code CHECKSUMHASH} itself is left out.
+   * UNVERIFIED against Paytm: the library may or may not leave a trailing {@code "|"}, so {@link #verifyParams} accepts both.
+   */
+  static String paramsString(Map<String, String> params, boolean trailingBar) {
+    StringBuilder sb = new StringBuilder();
+    new TreeMap<>(params).forEach((k, v) -> {
+      if ("CHECKSUMHASH".equals(k)) return;
+      sb.append(v == null || "null".equals(v) ? "" : v).append('|');
+    });
+    if (!trailingBar && sb.length() > 0) sb.setLength(sb.length() - 1);
+    return sb.toString();
+  }
+
+  /** Checksum of a flat set of fields, for tests and tools that play Paytm. */
+  public static String generateParamsSignature(Map<String, String> params, String key) {
+    return generateSignature(paramsString(params, false), key);
+  }
+
+  /** True when {@code checksum} (the {@code CHECKSUMHASH} field) matches the fields, with either form of the signed string. */
+  public static boolean verifyParams(Map<String, String> params, String key, String checksum) {
+    return verifySignature(paramsString(params, false), key, checksum) || verifySignature(paramsString(params, true), key, checksum);
   }
 
   private static String hash(String body, String salt) {

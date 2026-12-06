@@ -81,6 +81,26 @@ public class PurchaseReturnRepository {
     return out;
   }
 
+  /** How a debit note was settled; {@code dueReducedPaise} is null for debit notes made before this was recorded. */
+  public record Settlement(String mode, Long dueReducedPaise, long refundedPaise, UUID refundId) {}
+
+  /** The settlements of many debit notes, keyed by debit note. */
+  public Map<UUID, Settlement> settlementsOf(List<UUID> returnIds) {
+    Map<UUID, Settlement> out = new HashMap<>();
+    if (returnIds.isEmpty()) return out;
+    jdbc.sql("select id, settle_mode, due_reduced_paise, refunded_paise, refund_id from purchase_return where id in (:ids)").param("ids", returnIds)
+        .query((r, i) -> Map.entry(r.getObject("id", UUID.class), new Settlement(r.getString("settle_mode"), r.getObject("due_reduced_paise", Long.class),
+            r.getLong("refunded_paise"), r.getObject("refund_id", UUID.class))))
+        .list().forEach(e -> out.put(e.getKey(), e.getValue()));
+    return out;
+  }
+
+  /** Records how a debit note was settled. */
+  public void settle(UUID returnId, Settlement s) {
+    jdbc.sql("update purchase_return set settle_mode = :m, due_reduced_paise = :d, refunded_paise = :r, refund_id = :f where id = :id")
+        .param("m", s.mode()).param("d", s.dueReducedPaise()).param("r", s.refundedPaise()).param("f", s.refundId()).param("id", returnId).update();
+  }
+
   /** What was already returned on each of these purchase lines. */
   public Map<UUID, Amounts> returnedSoFar(List<UUID> purchaseItemIds) {
     Map<UUID, Amounts> out = new HashMap<>();

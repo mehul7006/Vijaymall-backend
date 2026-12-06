@@ -14,6 +14,7 @@ import com.vijay.mall.label.domain.LabelFields.Alignment;
 import com.vijay.mall.label.domain.LabelTemplate;
 import com.vijay.mall.label.domain.LabelTemplate.BarcodeType;
 import com.vijay.mall.label.domain.PrintJob;
+import com.vijay.mall.label.domain.RollLayout;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import org.springframework.stereotype.Component;
@@ -33,16 +34,22 @@ public class ZplRenderer {
   public byte[] render(PrintJob job) {
     LabelTemplate t = job.template();
     StringBuilder sb = new StringBuilder();
-    for (PrintJob.Entry entry : job.entries()) {
-      sb.append("^XA\n^CI28\n^PW").append(dots(t.widthMm(), job.dpi())).append("\n^LL").append(dots(t.heightMm(), job.dpi()))
+    // one format per row of the roll; with labels across, ^LH moves the origin to each label's column
+    for (RollLayout.Row row : RollLayout.rows(job)) {
+      sb.append("^XA\n^CI28\n^PW").append(dots(RollLayout.rowWidthMm(t), job.dpi())).append("\n^LL").append(dots(t.heightMm(), job.dpi()))
           .append("\n^LH0,0\n");
-      for (LabelElement e : entry.elements()) {
-        switch (e) {
-          case LabelElement.Text x -> text(sb, x, job.dpi());
-          case LabelElement.Barcode b -> barcode(sb, b, job.dpi());
+      for (int c = 0; c < row.entries().size(); c++) {
+        int entry = row.entries().get(c);
+        if (entry < 0) continue;
+        if (t.columns() > 1) sb.append("^LH").append(dots(RollLayout.columnXMm(t, c), job.dpi())).append(",0\n");
+        for (LabelElement e : job.entries().get(entry).elements()) {
+          switch (e) {
+            case LabelElement.Text x -> text(sb, x, job.dpi());
+            case LabelElement.Barcode b -> barcode(sb, b, job.dpi());
+          }
         }
       }
-      sb.append("^PQ").append(entry.copies()).append(",0,1,N\n^XZ\n");
+      sb.append("^PQ").append(row.repeat()).append(",0,1,N\n^XZ\n");
     }
     return sb.toString().getBytes(StandardCharsets.US_ASCII);
   }

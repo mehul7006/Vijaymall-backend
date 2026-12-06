@@ -97,6 +97,7 @@ public class PaytmSettlementApiClient {
       } else {
         payload = json.writeValueAsString(body);
         spec = spec.header("Authorization", "Bearer " + cfg.settlementToken());
+        if (!cfg.settlementClientId().isEmpty()) spec = spec.header("clientId", cfg.settlementClientId());
       }
       text = spec.body(payload).exchange((req, res) -> {
         if (res.getStatusCode().isError()) throw new IllegalStateException("HTTP " + res.getStatusCode().value());

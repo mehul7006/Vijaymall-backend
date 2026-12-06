@@ -423,6 +423,15 @@ public class PosService implements ReferenceLookup {
         () -> saleOnce(cashierId, admin, idemKey, in));
   }
 
+  /** Published once for every new bill (not for a repeated request); listeners such as the WhatsApp bill sender must not throw. */
+  public record SaleCompleted(SaleRecord sale) {}
+
+  private org.springframework.context.ApplicationEventPublisher events;
+
+  /** Optional (plain unit tests run without it): tells other modules that a bill was completed. */
+  @Autowired(required = false)
+  void setEvents(org.springframework.context.ApplicationEventPublisher events) { this.events = events; }
+
   private MeterRegistry metrics;
 
   /** Optional (plain unit tests run without it): timers and counters for counter bills. */
@@ -438,7 +447,9 @@ public class PosService implements ReferenceLookup {
     if (requireShift() && shifts != null && !in.offline()) shifts.requireOpen(cashierId);
     try {
       UUID id = tx.execute(s -> doSale(cashierId, admin, idemKey, in));
-      return sales.find(id).orElseThrow();
+      SaleRecord done = sales.find(id).orElseThrow();
+      if (events != null) events.publishEvent(new SaleCompleted(done));
+      return done;
     } catch (DataIntegrityViolationException e) {
       return sales.findByIdem(idemKey).orElseThrow(() -> e);
     }

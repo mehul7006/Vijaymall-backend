@@ -99,6 +99,17 @@ public class AdminMoneyAccountController {
     return reports.book(id, from, to, page, size);
   }
 
+  /** The account book of the range as a CSV file to download (both days included, India time; at most the same range as the book). */
+  @GetMapping(value = "/{id}/book.csv", produces = "text/csv")
+  public org.springframework.http.ResponseEntity<String> bookCsv(@PathVariable UUID id,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+    String body = reports.bookCsv(id, from, to);
+    return org.springframework.http.ResponseEntity.ok()
+        .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"account-book.csv\"")
+        .contentType(org.springframework.http.MediaType.parseMediaType("text/csv; charset=UTF-8")).body(body);
+  }
+
   /** Records a movement that no other screen creates (opening balance, bank charge). With an Idempotency-Key a repeat returns the first entry. */
   @PostMapping("/{id}/entries")
   @ResponseStatus(HttpStatus.CREATED)

@@ -151,7 +151,7 @@ public class MoneyAccountRepository {
         + "or exists(select 1 from pos_payment where money_account_id = :id) or exists(select 1 from pos_refund_payment where money_account_id = :id) "
         + "or exists(select 1 from settlement where money_account_id = :id) or exists(select 1 from money_account_entry where money_account_id = :id) "
         + "or exists(select 1 from card_terminal_session where money_account_id = :id) "
-        + "or exists(select 1 from payment_terminal where money_account_id = :id) or exists(select 1 from purchase_payment where money_account_id = :id) "
+        + "or exists(select 1 from payment_terminal where money_account_id = :id) or exists(select 1 from purchase_payment where money_account_id = :id) or exists(select 1 from credit_payment_line where money_account_id = :id) "
         + "or exists(select 1 from supplier_refund where money_account_id = :id) or exists(select 1 from money_account where settles_to_account_id = :id)")
         .param("id", id).query(Boolean.class).single();
   }

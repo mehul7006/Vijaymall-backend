@@ -155,7 +155,7 @@ class PurchasingCreditIT extends IntegrationTestBase {
     giveBack(p3, 1);
     Object id = p1.get("supplierId");
     assertThat(n(get(S + "/" + id, admin()).getBody().get("creditPaise"))).isEqualTo(50000);
-    String account = UUID.randomUUID().toString();
+    String account = (String) post("/api/v1/admin/money-accounts", admin(), Map.of("name", "Refund bank " + UUID.randomUUID().toString().substring(0, 8), "kind", "BANK")).getBody().get("id");
     Map<String, Object> body = Map.of("amountPaise", 45000, "mode", "BANK", "reference", "UTR77", "moneyAccountId", account);
 
     var tooMuch = call(HttpMethod.POST, S + "/" + id + "/refunds", admin(), Map.of("amountPaise", 50001, "mode", "CASH"), key());

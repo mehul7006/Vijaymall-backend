@@ -69,6 +69,9 @@ public class PaytmSettings {
   /** Bearer token of the settlement API (secret). */
   public String settlementToken() { return settings.get(Settings.PAYTM_SETTLEMENT_TOKEN); }
 
+  /** Value of the {@code clientId} header of the settlement API (BEARER style); blank means none is sent. */
+  public String settlementClientId() { return settings.get(Settings.PAYTM_SETTLEMENT_CLIENT_ID).strip(); }
+
   /** Days back each settlement sync reads. */
   public int syncDays() { return settings.getInt(Settings.PAYTM_SETTLEMENT_SYNC_DAYS); }
 

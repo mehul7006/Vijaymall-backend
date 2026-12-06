@@ -254,6 +254,13 @@ public class BankReportRepository {
         + " union all select coalesce(s.settled_at, s.created_at), 'PAYOUT', 'IN', s.net_paise, 'SETTLEMENT', s.id::text || ':in', 'Payout ' || coalesce(s.utr, s.provider_settlement_id) "
         + "from settlement s join money_account a on a.id = s.money_account_id where a.settles_to_account_id = :id and a.kind in ('GATEWAY','CARD_TERMINAL','UPI') and "
         + timeFilter.apply("coalesce(s.settled_at, s.created_at)")
+        + " union all select cl.created_at, 'RECEIPT', 'IN', l.amount_paise, 'CREDIT_REPAYMENT', l.id::text, 'Credit repayment ' || cl.receipt_no || ' ' || l.mode "
+        + "from credit_payment_line l join credit_payment cl on cl.id = l.payment_id where l.money_account_id = :id and " + timeFilter.apply("cl.created_at")
+        + " union all select p.paid_at, 'PAYMENT', 'OUT', p.amount_paise, 'SUPPLIER_PAYMENT', p.id::text, 'Supplier ' || pu.supplier_name || ' ' || p.mode "
+        + "|| case when p.reference = '' then '' else ' ' || p.reference end from purchase_payment p join purchase pu on pu.id = p.purchase_id "
+        + "where p.money_account_id = :id and p.mode <> 'CREDIT_NOTE' and p.reference <> 'LEGACY' and " + timeFilter.apply("p.paid_at")
+        + " union all select f.received_at, 'RECEIPT', 'IN', f.amount_paise, 'SUPPLIER_REFUND', f.id::text, 'Supplier refund ' || f.mode "
+        + "|| case when f.reference = '' then '' else ' ' || f.reference end from supplier_refund f where f.money_account_id = :id and " + timeFilter.apply("f.received_at")
         + " union all select e.at, 'ENTRY', e.direction, e.amount_paise, coalesce(e.source_type, 'MANUAL'), e.id::text, e.note from money_account_entry e "
         + "where e.money_account_id = :id and " + timeFilter.apply("e.at");
   }

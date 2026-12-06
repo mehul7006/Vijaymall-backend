@@ -6,6 +6,7 @@ import com.vijay.mall.label.domain.LabelFields.Alignment;
 import com.vijay.mall.label.domain.LabelTemplate;
 import com.vijay.mall.label.domain.LabelTemplate.Kind;
 import com.vijay.mall.label.domain.PrintJob;
+import com.vijay.mall.label.domain.RollLayout;
 import com.vijay.mall.label.domain.SheetLayout;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
@@ -31,7 +32,7 @@ import org.springframework.stereotype.Component;
 /**
  * Writes the labels as a vector PDF: text in Helvetica, barcodes as filled bars and squares, Gujarati as a 300 dpi picture. Each
  * variant's label is drawn once as a form and stamped once per copy, so 500 labels stay small and quick. A THERMAL template makes
- * one page of the label's size per label; a SHEET template fills A4 pages cell by cell, beginning at the start position.
+ * one page per row of the roll (one label, or 2 or 3 labels side by side on a multi-across roll); a SHEET template fills A4 pages cell by cell, beginning at the start position.
  */
 @Component
 public class PdfLabelRenderer {
@@ -55,12 +56,25 @@ public class PdfLabelRenderer {
       Map<String, PDImageXObject> pictures = new HashMap<>();
       List<PDAppearanceStream> forms = job.entries().stream().map(e -> form(doc, t, e.elements(), regular, bold, pictures)).toList();
       if (t.kind() == Kind.THERMAL) {
-        for (int i = 0; i < forms.size(); i++) {
-          for (int c = 0; c < job.entries().get(i).copies(); c++) {
-            PDPage page = new PDPage(new PDRectangle((float) (t.widthMm() * PT_PER_MM), (float) (t.heightMm() * PT_PER_MM)));
+        // one page per row of the roll: as wide as all the labels across it, each label stamped at its column
+        PDRectangle rowSize = new PDRectangle((float) (RollLayout.rowWidthMm(t) * PT_PER_MM), (float) (t.heightMm() * PT_PER_MM));
+        for (RollLayout.Row row : RollLayout.rows(job)) {
+          for (int r = 0; r < row.repeat(); r++) {
+            PDPage page = new PDPage(rowSize);
             doc.addPage(page);
             try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
-              cs.drawForm(forms.get(i));
+              for (int c = 0; c < row.entries().size(); c++) {
+                int entry = row.entries().get(c);
+                if (entry < 0) continue;
+                if (t.columns() == 1) {
+                  cs.drawForm(forms.get(entry));
+                  continue;
+                }
+                cs.saveGraphicsState();
+                cs.transform(Matrix.getTranslateInstance((float) (RollLayout.columnXMm(t, c) * PT_PER_MM), 0));
+                cs.drawForm(forms.get(entry));
+                cs.restoreGraphicsState();
+              }
             }
           }
         }

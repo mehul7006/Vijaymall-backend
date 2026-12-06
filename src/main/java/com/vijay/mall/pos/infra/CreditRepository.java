@@ -33,7 +33,10 @@ public class CreditRepository {
                           Instant at, List<Line> lines) {}
 
   /** One payment part of a repayment: mode, amount in paise and reference. */
-  public record Line(String mode, long amountPaise, String reference) {}
+  public record Line(String mode, long amountPaise, String reference, UUID moneyAccountId) {
+    /** A line with no money account (kept for callers that do not tag one). */
+    public Line(String mode, long amountPaise, String reference) { this(mode, amountPaise, reference, null); }
+  }
 
   /**
    * A customer the till can pick for credit: who they are and where their account stands, in paise.
@@ -175,6 +178,7 @@ public class CreditRepository {
       l.mode = p.mode();
       l.amountPaise = p.amountPaise();
       l.reference = p.reference();
+      l.moneyAccountId = p.moneyAccountId();
       lines.save(l);
     });
     lines.flush();

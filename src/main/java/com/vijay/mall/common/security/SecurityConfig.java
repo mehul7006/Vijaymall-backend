@@ -170,7 +170,7 @@ public class SecurityConfig {
         .authorizeHttpRequests(a -> a
             // The stream is authorized when it opens; its later async dispatch (when it ends) must not be checked again.
             .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
-            .requestMatchers("/api/v1/auth/**", "/api/v1/payments/webhook/**",
+            .requestMatchers("/api/v1/auth/**", "/api/v1/payments/webhook/**", "/api/v1/public/bills/*",
                 "/actuator/health", "/actuator/health/**", "/img/**",
                 // Served only on the private management port (ManagementPortGuard refuses to start otherwise), where Prometheus scrapes it.
                 "/actuator/prometheus",
