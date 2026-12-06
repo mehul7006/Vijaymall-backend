@@ -177,7 +177,7 @@ public class SecurityConfig {
                 "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
             // Guests may browse the catalog (SecurityIT.catalogIsPublic). Writing a review still needs a sign-in.
             .requestMatchers(HttpMethod.GET, "/api/v1/categories", "/api/v1/products", "/api/v1/products/*",
-                "/api/v1/products/*/reviews", "/api/v1/hot-sale", "/api/v1/shop-settings", "/api/v1/coupons",
+                "/api/v1/products/*/reviews", "/api/v1/products/*/images", "/api/v1/hot-sale", "/api/v1/shop-settings", "/api/v1/coupons",
                 "/api/v1/product-groups", "/api/v1/product-groups/*", "/api/v1/product-groups/*/reviews", "/api/v1/units").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/v1/flash-sales/active", "/api/v1/flash-sales/upcoming").permitAll()
             // Counter staff (CASHIER) work the orders too; everything else under /admin stays admin-only.

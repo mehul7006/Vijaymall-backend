@@ -80,7 +80,7 @@ public class ProfileService {
   public Address addAddress(UUID userId, Address in) {
     boolean makeDefault = in.isDefault() || addresses.count(userId) == 0;
     if (makeDefault) addresses.clearDefault(userId);
-    return addresses.insert(userId, new Address(null, in.label(), in.line1(), in.area(), in.pincode(), makeDefault, in.phone()), clock.instant());
+    return addresses.insert(userId, in.with(null, makeDefault), clock.instant());
   }
 
   /**
@@ -93,7 +93,7 @@ public class ProfileService {
     // The default only ever moves by marking another address as the default: leaving the flag out, or sending false on the
     // current default, keeps it, so a customer who has addresses always has exactly one default.
     if (in.isDefault()) addresses.clearDefault(userId);
-    addresses.update(userId, id, new Address(null, in.label(), in.line1(), in.area(), in.pincode(), current.isDefault() || in.isDefault(), in.phone()));
+    addresses.update(userId, id, in.with(null, current.isDefault() || in.isDefault()));
     return address(userId, id);
   }
 
@@ -106,7 +106,7 @@ public class ProfileService {
       // the customer always keeps a default address while they have any: the first one left takes over
       addresses.list(userId).stream().findFirst().ifPresent(a -> {
         addresses.clearDefault(userId);
-        addresses.update(userId, a.id(), new Address(a.id(), a.label(), a.line1(), a.area(), a.pincode(), true, a.phone()));
+        addresses.update(userId, a.id(), a.with(a.id(), true));
       });
     }
   }

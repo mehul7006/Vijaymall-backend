@@ -80,6 +80,33 @@ class IdentityApiIT extends IntegrationTestBase {
   }
 
   @Test
+  void addressInPartsIsStoredPartByPartAndFillsLine1() {
+    String t = token(freshEmail());
+    Map<String, Object> body = new java.util.HashMap<>(Map.of("label", "Home", "houseNo", "B-402", "society", "Shree Residency",
+        "area", "Alkapuri", "landmark", "Near Ram Mandir", "postOffice", "Alkapuri HO", "city", "Vadodara",
+        "pincode", "390007", "isDefault", true));
+    var res = post("/api/v1/me/addresses", t, body);
+    assertThat(res.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+    assertThat(res.getBody()).containsEntry("line1", "B-402, Shree Residency").containsEntry("houseNo", "B-402")
+        .containsEntry("society", "Shree Residency").containsEntry("landmark", "Near Ram Mandir")
+        .containsEntry("postOffice", "Alkapuri HO").containsEntry("city", "Vadodara");
+
+    // read back from the database, and an edit replaces every part
+    Map<String, Object> saved = getList("/api/v1/me/addresses", t).get(0);
+    assertThat(saved).containsEntry("houseNo", "B-402").containsEntry("city", "Vadodara");
+    body.put("houseNo", "C-11");
+    body.remove("landmark");
+    var edited = call(HttpMethod.PUT, "/api/v1/me/addresses/" + saved.get("id"), t, body, null);
+    assertThat(edited.getBody()).containsEntry("line1", "C-11, Shree Residency").containsEntry("landmark", null);
+
+    // a house number without a city, and an address with neither house number nor line1, are refused
+    body.remove("city");
+    assertThat(post("/api/v1/me/addresses", t, body).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    assertThat(post("/api/v1/me/addresses", t, Map.of("label", "Home", "area", "Alkapuri", "pincode", "390007"))
+        .getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+  }
+
+  @Test
   void addressNeedsItsRequiredFields() {
     var res = post("/api/v1/me/addresses", token(freshEmail()), Map.of("label", "", "line1", "x"));
     assertThat(res.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);

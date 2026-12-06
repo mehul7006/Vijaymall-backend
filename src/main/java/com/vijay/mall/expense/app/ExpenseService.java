@@ -9,6 +9,8 @@ import com.vijay.mall.expense.infra.ExpenseRepository.Filter;
 import com.vijay.mall.expense.infra.ExpenseRepository.Head;
 import com.vijay.mall.expense.infra.ExpenseRepository.HeadTotal;
 import com.vijay.mall.payment.app.MoneyAccountService;
+import com.vijay.mall.payroll.infra.PayrollRepository;
+import com.vijay.mall.payroll.infra.PayrollRepository.Staff;
 import com.vijay.mall.payment.infra.MoneyAccountRepository.Account;
 import java.time.Clock;
 import java.time.Duration;
@@ -37,20 +39,34 @@ public class ExpenseService {
   /** Source type of the IN entry a cancelled expense posts. */
   public static final String SOURCE_VOID = "EXPENSE_VOID";
 
-  /** Fields of a new expense. {@code paidAt} defaults to now and may not be more than a day ahead. */
-  public record Input(UUID headId, long amountPaise, UUID moneyAccountId, Instant paidAt, String paidTo, String reference, String note) {}
+  /**
+   * Fields of a new expense. {@code paidAt} defaults to now and may not be more than a day ahead. {@code staffId} is the worker a
+   * salary is paid to: required under a salary head while any worker is on the staff list.
+   */
+  public record Input(UUID headId, long amountPaise, UUID moneyAccountId, Instant paidAt, String paidTo, String reference, String note,
+                      UUID staffId) {
+    /** An expense not paid to a worker. */
+    public Input(UUID headId, long amountPaise, UUID moneyAccountId, Instant paidAt, String paidTo, String reference, String note) {
+      this(headId, amountPaise, moneyAccountId, paidAt, paidTo, reference, note, null);
+    }
+  }
+
+  /** True for a head salary is paid under: its name has the word "salary" in it (any case). */
+  public static boolean isSalaryHead(String headName) { return headName != null && headName.toLowerCase(java.util.Locale.ROOT).contains("salary"); }
 
   /** Expenses of a range with their total and the total per head. */
   public record Listing(Page<Expense> expenses, long totalPaise, List<HeadTotal> byHead) {}
 
   private final ExpenseRepository repo;
+  private final PayrollRepository staff;
   private final MoneyAccountService accounts;
   private final AuditService audit;
   private final Clock clock;
 
   /** Creates the service. */
-  public ExpenseService(ExpenseRepository repo, MoneyAccountService accounts, AuditService audit, Clock clock) {
+  public ExpenseService(ExpenseRepository repo, PayrollRepository staff, MoneyAccountService accounts, AuditService audit, Clock clock) {
     this.repo = repo;
+    this.staff = staff;
     this.accounts = accounts;
     this.audit = audit;
     this.clock = clock;
@@ -126,10 +142,18 @@ public class ExpenseService {
     Account acc = accounts.get(in.moneyAccountId());
     if (!acc.active()) throw ApiException.validation("moneyAccountId", "this money account is switched off");
     if (!PAYING_KINDS.contains(acc.kind())) throw ApiException.validation("moneyAccountId", "pay an expense from cash, a bank, a UPI, a card machine or an online-payment account");
+    UUID staffId = null;
+    if (in.staffId() != null) {
+      Staff worker = staff.find(in.staffId()).orElseThrow(() -> ApiException.validation("staffId", "no such staff member"));
+      staffId = worker.id();
+      if (paidTo.isEmpty()) paidTo = worker.name();
+    } else if (isSalaryHead(head.name()) && staff.anyActive()) {
+      throw ApiException.validation("staffId", "choose the staff member this salary is paid to");
+    }
 
     UUID id = UUID.randomUUID();
     Instant paidAt = in.paidAt() == null ? now : in.paidAt();
-    repo.insert(id, head.id(), in.amountPaise(), acc.id(), paidAt, paidTo, reference, note, actor, now);
+    repo.insert(id, head.id(), in.amountPaise(), acc.id(), paidAt, paidTo, reference, note, actor, now, staffId);
     accounts.postFromSource(actor, acc.id(), "OUT", in.amountPaise(), paidAt, head.name() + (paidTo.isEmpty() ? "" : " - " + paidTo), SOURCE, id.toString());
     audit.log(actor, "EXPENSE", "expense", id, head.name() + " amountPaise=" + in.amountPaise() + " account=" + acc.name());
     return get(id);

@@ -18,7 +18,8 @@ public class AddressRepository {
   AddressRepository(AddressJpa jpa) { this.jpa = jpa; }
 
   private static Address toDomain(AddressEntity e) {
-    return new Address(e.id, e.label, e.line1, e.area, e.pincode, e.defaultAddress, e.phone);
+    return new Address(e.id, e.label, e.line1, e.area, e.pincode, e.defaultAddress, e.phone,
+        e.houseNo, e.society, e.landmark, e.postOffice, e.city);
   }
 
   /** Addresses of the user, default first, then oldest first. */
@@ -65,6 +66,11 @@ public class AddressRepository {
     e.area = a.area();
     e.pincode = a.pincode();
     e.phone = a.phone();
+    e.houseNo = a.houseNo();
+    e.society = a.society();
+    e.landmark = a.landmark();
+    e.postOffice = a.postOffice();
+    e.city = a.city();
     e.defaultAddress = a.isDefault();
   }
 }

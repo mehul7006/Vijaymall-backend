@@ -29,8 +29,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/admin")
 public class AdminExpenseController {
-  /** Request body of a new expense. {@code paidAt} defaults to now. Pay from any active money account: CASH, BANK, UPI, CARD_TERMINAL or GATEWAY. */
-  public record ExpenseBody(UUID headId, long amountPaise, UUID moneyAccountId, Instant paidAt, String paidTo, String reference, String note) {}
+  /**
+   * Request body of a new expense. {@code paidAt} defaults to now. Pay from any active money account: CASH, BANK, UPI, CARD_TERMINAL or
+   * GATEWAY. {@code staffId} is the worker a salary is paid to (required under a salary head while there is staff).
+   */
+  public record ExpenseBody(UUID headId, long amountPaise, UUID moneyAccountId, Instant paidAt, String paidTo, String reference, String note,
+                            UUID staffId) {}
 
   /** Request body of a new head or a change to one: {@code active} left out keeps it as it is, {@code name} left out keeps the name. */
   public record HeadBody(String name, Boolean active) {}
@@ -90,7 +94,7 @@ public class AdminExpenseController {
   public Expense add(@RequestHeader(value = "Idempotency-Key", required = false) String key, @RequestBody ExpenseBody b) {
     UUID actor = CurrentUser.id();
     return AdminOps.run(ops, key, "expense", actor, AdminOps.fingerprint(b),
-        () -> expenses.add(actor, new ExpenseService.Input(b.headId(), b.amountPaise(), b.moneyAccountId(), b.paidAt(), b.paidTo(), b.reference(), b.note())),
+        () -> expenses.add(actor, new ExpenseService.Input(b.headId(), b.amountPaise(), b.moneyAccountId(), b.paidAt(), b.paidTo(), b.reference(), b.note(), b.staffId())),
         e -> e.id().toString(), id -> expenses.get(UUID.fromString(id)));
   }
 

@@ -18,10 +18,21 @@ public class ExpenseRepository {
   /** One kind of expense the admin can pick. */
   public record Head(UUID id, String name, boolean active) {}
 
-  /** One expense with its head and account names. {@code voidedAt} is set once it was cancelled. */
+  /**
+   * One expense with its head and account names. {@code voidedAt} is set once it was cancelled. {@code staffId} and {@code staffName}
+   * are set on a salary paid to a worker.
+   */
   public record Expense(UUID id, UUID headId, String headName, long amountPaise, UUID moneyAccountId, String accountName, String accountKind,
                         Instant paidAt, String paidTo, String reference, String note, UUID createdBy, Instant createdAt, Instant voidedAt,
-                        String voidReason) {}
+                        String voidReason, UUID staffId, String staffName) {
+    /** An expense not paid to a worker. */
+    public Expense(UUID id, UUID headId, String headName, long amountPaise, UUID moneyAccountId, String accountName, String accountKind,
+                   Instant paidAt, String paidTo, String reference, String note, UUID createdBy, Instant createdAt, Instant voidedAt,
+                   String voidReason) {
+      this(id, headId, headName, amountPaise, moneyAccountId, accountName, accountKind, paidAt, paidTo, reference, note, createdBy, createdAt,
+          voidedAt, voidReason, null, null);
+    }
+  }
 
   /** List filter; every part optional. {@code from} is included, {@code to} is not. */
   public record Filter(UUID headId, UUID accountId, Instant from, Instant to, boolean includeVoided) {}
@@ -30,8 +41,9 @@ public class ExpenseRepository {
   public record HeadTotal(UUID headId, String headName, long totalPaise, long count) {}
 
   private static final String SELECT = "select e.id, e.head_id, h.name head_name, e.amount_paise, e.money_account_id, a.name account_name, a.kind account_kind, "
-      + "e.paid_at, e.paid_to, e.reference, e.note, e.created_by, e.created_at, e.voided_at, e.void_reason "
-      + "from expense e join expense_head h on h.id = e.head_id join money_account a on a.id = e.money_account_id ";
+      + "e.paid_at, e.paid_to, e.reference, e.note, e.created_by, e.created_at, e.voided_at, e.void_reason, e.staff_id, s.name staff_name "
+      + "from expense e join expense_head h on h.id = e.head_id join money_account a on a.id = e.money_account_id "
+      + "left join payroll_staff s on s.id = e.staff_id ";
   private static final String RANGE = "(cast(:a as uuid) is null or e.money_account_id = :a) and (cast(:f as timestamptz) is null or e.paid_at >= :f) "
       + "and (cast(:t as timestamptz) is null or e.paid_at < :t)";
   private static final String WHERE = "where (cast(:h as uuid) is null or e.head_id = :h) and " + RANGE + " and (:v or e.voided_at is null) ";
@@ -51,7 +63,7 @@ public class ExpenseRepository {
     return new Expense(rs.getObject("id", UUID.class), rs.getObject("head_id", UUID.class), rs.getString("head_name"), rs.getLong("amount_paise"),
         rs.getObject("money_account_id", UUID.class), rs.getString("account_name"), rs.getString("account_kind"), instant(rs, "paid_at"),
         rs.getString("paid_to"), rs.getString("reference"), rs.getString("note"), rs.getObject("created_by", UUID.class), instant(rs, "created_at"),
-        instant(rs, "voided_at"), rs.getString("void_reason"));
+        instant(rs, "voided_at"), rs.getString("void_reason"), rs.getObject("staff_id", UUID.class), rs.getString("staff_name"));
   }
 
   private static Head head(ResultSet rs, int i) throws SQLException {
@@ -89,10 +101,16 @@ public class ExpenseRepository {
   /** Adds an expense. */
   public void insert(UUID id, UUID headId, long amountPaise, UUID accountId, Instant paidAt, String paidTo, String reference, String note, UUID actor,
                      Instant now) {
-    jdbc.sql("insert into expense (id, head_id, amount_paise, money_account_id, paid_at, paid_to, reference, note, created_by, created_at) "
-        + "values (:id, :h, :amt, :acc, :at, :to, :ref, :note, :by, :now)").param("id", id).param("h", headId).param("amt", amountPaise)
+    insert(id, headId, amountPaise, accountId, paidAt, paidTo, reference, note, actor, now, null);
+  }
+
+  /** Adds an expense, paid to a worker when {@code staffId} is set (a salary). */
+  public void insert(UUID id, UUID headId, long amountPaise, UUID accountId, Instant paidAt, String paidTo, String reference, String note, UUID actor,
+                     Instant now, UUID staffId) {
+    jdbc.sql("insert into expense (id, head_id, amount_paise, money_account_id, paid_at, paid_to, reference, note, created_by, created_at, staff_id) "
+        + "values (:id, :h, :amt, :acc, :at, :to, :ref, :note, :by, :now, :staff)").param("id", id).param("h", headId).param("amt", amountPaise)
         .param("acc", accountId).param("at", ts(paidAt)).param("to", paidTo).param("ref", reference).param("note", note).param("by", actor)
-        .param("now", ts(now)).update();
+        .param("now", ts(now)).param("staff", staffId).update();
   }
 
   /** One expense. */
