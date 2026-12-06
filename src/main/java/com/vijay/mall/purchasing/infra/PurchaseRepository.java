@@ -275,6 +275,11 @@ public class PurchaseRepository {
             r.getLong("due"), r.getLong("overdue"), r.getLong("overdue_count"))).list();
   }
 
+  /** Whether the product sells each stock lot at that lot's own price (false when unknown). */
+  public boolean lotPriced(UUID productId) {
+    return jdbc.sql("select lot_priced from product where id = :p").param("p", productId).query(Boolean.class).optional().orElse(false);
+  }
+
   /** The latest purchases of a product, newest first. */
   public List<PriceRow> priceHistory(UUID productId, int limit) {
     return jdbc.sql("""

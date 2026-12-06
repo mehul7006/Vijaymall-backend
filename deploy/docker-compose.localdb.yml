@@ -11,3 +11,8 @@ services:
       DB_PASSWORD: ${LOCAL_DB_PASSWORD:-mall}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # The same picture and attachment folders as the IntelliJ run (backend/data), so product photos uploaded
+    # either way show up both ways. These replace the stack's own empty "images" and "files" volumes.
+    volumes:
+      - ../data/images:/app/data/images
+      - ../data/files:/app/data/files

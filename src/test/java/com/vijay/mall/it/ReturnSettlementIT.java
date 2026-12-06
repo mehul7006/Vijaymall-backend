@@ -75,4 +75,45 @@ class ReturnSettlementIT extends IntegrationTestBase {
 
     assertThat(sendBack(unpaid, "GIFT").getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
   }
+
+  @Test
+  void aNewPurchaseCanUseTheSupplierCreditAndPayTheRest() {
+    Map paid = purchase(true);
+    sendBack(paid, null); // Rs 100 kept as credit
+    sendBack(paid, null); // Rs 200 credit in all
+    assertThat(supplierCredit(paid)).isEqualTo(20000);
+
+    String category = jdbc.queryForObject("select id::text from category limit 1", String.class);
+    Object product = post("/api/v1/admin/products", adminToken(), Map.of("categoryId", category, "nameEn", "Credit Item " + UUID.randomUUID(), "nameGu", "Item",
+        "mrpPaise", 20000, "pricePaise", 18000, "unit", "pack", "packSize", "1 kg", "qtyOnHand", 0)).getBody().get("id");
+    java.util.function.Function<Map<String, Object>, ResponseEntity<Map>> buy = extra -> {
+      Map<String, Object> body = new HashMap<>(Map.of("supplierId", paid.get("supplierId"), "gstMode", "NONE",
+          "invoiceNo", "INV-" + UUID.randomUUID().toString().substring(0, 6), "items", List.of(Map.of("productId", product, "qty", 5, "unitCostPaise", 10000))));
+      body.putAll(extra);
+      return call(HttpMethod.POST, P, adminToken(), body, UUID.randomUUID().toString());
+    };
+
+    // more credit than the supplier has is refused, and nothing is saved
+    var tooMuch = buy.apply(Map.of("useCreditPaise", 30000));
+    assertThat(tooMuch.getStatusCode().value()).isEqualTo(422);
+    assertThat(supplierCredit(paid)).isEqualTo(20000);
+
+    // bill Rs 500: Rs 150 from credit, the rest (Rs 350) paid in cash
+    var ok = buy.apply(Map.of("useCreditPaise", 15000, "paymentStatus", "PAID", "paymentMode", "CASH"));
+    assertThat(ok.getStatusCode()).as(String.valueOf(ok.getBody())).isEqualTo(HttpStatus.CREATED);
+    assertThat(n(ok.getBody().get("totalCostPaise"))).isEqualTo(50000);
+    assertThat(n(ok.getBody().get("paidPaise"))).isEqualTo(50000);
+    assertThat(n(ok.getBody().get("duePaise"))).isZero();
+    assertThat(ok.getBody()).containsEntry("paymentStatus", "PAID");
+    assertThat(supplierCredit(paid)).isEqualTo(5000);
+    Long creditPaid = jdbc.queryForObject("select coalesce(sum(amount_paise), 0) from purchase_payment where purchase_id = ?::uuid and mode = 'CREDIT_NOTE'",
+        Long.class, ok.getBody().get("id").toString());
+    assertThat(creditPaid).isEqualTo(15000);
+
+    // the last Rs 50 of credit, the rest left to pay later
+    var later = buy.apply(Map.of("useCreditPaise", 5000));
+    assertThat(later.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+    assertThat(n(later.getBody().get("duePaise"))).isEqualTo(45000);
+    assertThat(supplierCredit(paid)).isZero();
+  }
 }

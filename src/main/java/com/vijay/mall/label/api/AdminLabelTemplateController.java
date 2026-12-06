@@ -27,7 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/admin/label-templates")
 public class AdminLabelTemplateController {
   /**
-   * Request body of a template. Sizes are millimetres (10 to 200). {@code columns}, {@code rows}, gaps and margins are for SHEET
+   * Request body of a template. Sizes are millimetres (10 to 200; a THERMAL label is 20 to 108 mm wide, the print width of a 4-inch label printer such as the TSC TA220). {@code columns}, {@code rows}, gaps and margins are for SHEET
    * templates only; the sheet is A4.
    */
   public record TemplateBody(String name, @NotNull Kind kind, Double widthMm, Double heightMm, Integer columns, Integer rows, Double gapXMm,

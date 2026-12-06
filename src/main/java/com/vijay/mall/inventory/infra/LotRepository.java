@@ -206,6 +206,12 @@ public class LotRepository {
         .param("pr", pricePaise).param("mrp", mrpPaise).param("now", ts(now)).param("p", productId).update() > 0;
   }
 
+  /** Sets a lot's own selling price and MRP (null: the lot uses the product's). */
+  public void setLotPrice(UUID lotId, Long pricePaise, Long mrpPaise) {
+    jdbc.sql("update stock_lot set price_paise = :pr, mrp_paise = :mrp where id = :id")
+        .param("pr", pricePaise).param("mrp", mrpPaise).param("id", lotId).update();
+  }
+
   /** The price and MRP now on the product. {price, mrp}. */
   public long[] productPrice(UUID productId) {
     return jdbc.sql("select price_paise, mrp_paise from product where id = :p").param("p", productId)

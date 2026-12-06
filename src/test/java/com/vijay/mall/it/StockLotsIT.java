@@ -263,4 +263,35 @@ class StockLotsIT extends IntegrationTestBase {
     var bad = call(HttpMethod.PUT, "/api/v1/admin/config", admin(), Map.of("changes", List.of(Map.of("key", "inventory.lotCrossPolicy", "value", "SPLIT"))), null);
     assertThat(bad.getStatusCode().is4xxClientError()).isTrue();
   }
+
+  @Test
+  void aLotPriceSetAfterTheDeliveryIsUsedByTheCounter() {
+    String id = product(true, false);
+    receive(id, 2, 10000, null, null, null); // older lot, no price of its own
+    receive(id, 5, 12000, null, null, null); // newer lot, no price of its own
+    assertThat(price(id)).isEqualTo(18000);
+    List<Map> all = lots(id);
+    String newer = (String) all.getFirst().get("id");
+    String older = (String) all.getLast().get("id");
+
+    // above the MRP that applies (the product's Rs 200) is refused
+    var tooHigh = call(HttpMethod.PUT, "/api/v1/admin/stock/lots/" + older + "/price", admin(), Map.of("pricePaise", 25000), null);
+    assertThat(tooHigh.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+    var a = call(HttpMethod.PUT, "/api/v1/admin/stock/lots/" + older + "/price", admin(), Map.of("pricePaise", 15000, "mrpPaise", 16000), null);
+    assertThat(a.getStatusCode()).as(String.valueOf(a.getBody())).isEqualTo(HttpStatus.OK);
+    assertThat(a.getBody()).containsEntry("lotPriced", true);
+    var b = call(HttpMethod.PUT, "/api/v1/admin/stock/lots/" + newer + "/price", admin(), Map.of("pricePaise", 17000, "mrpPaise", 18000), null);
+    assertThat(b.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(price(id)).as("the product follows the lot that sells next").isEqualTo(15000);
+
+    // a bill of 4 crosses the lots: 2 at Rs 150, 2 at Rs 170
+    String cashier = token("cashier@vijaysupermall.local");
+    var quote = post("/api/v1/pos/quote", cashier, Map.of("items", List.of(Map.of("productId", id, "qty", 4))));
+    assertThat(quote.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(n(quote.getBody().get("totalPaise"))).isEqualTo(2 * 15000 + 2 * 17000);
+
+    assertThat(call(HttpMethod.PUT, "/api/v1/admin/stock/lots/" + UUID.randomUUID() + "/price", admin(), Map.of("pricePaise", 100), null)
+        .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+  }
 }

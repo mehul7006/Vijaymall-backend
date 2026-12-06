@@ -3,6 +3,7 @@ package com.vijay.mall.label.app;
 import com.vijay.mall.label.domain.LabelElement;
 import com.vijay.mall.label.domain.LabelTemplate;
 import com.vijay.mall.label.domain.PrintJob;
+import com.vijay.mall.label.domain.RollLayout;
 import com.vijay.mall.label.domain.SheetLayout;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -45,7 +46,27 @@ final class LabelJson {
     }
     out.put("items", items);
     if (t.kind() == LabelTemplate.Kind.SHEET) out.put("sheet", sheet(job));
+    if (t.kind() == LabelTemplate.Kind.THERMAL) out.put("roll", roll(job));
     return out;
+  }
+
+  /**
+   * The thermal roll: how many labels sit side by side, the row width and each label column's left edge, and the rows in print
+   * order ({@code items} per column, -1 for a blank label; {@code repeat} identical rows in a row).
+   */
+  private static Map<String, Object> roll(PrintJob job) {
+    LabelTemplate t = job.template();
+    Map<String, Object> roll = new LinkedHashMap<>();
+    roll.put("labelsAcross", t.columns());
+    roll.put("gapXMm", round(t.gapXMm()));
+    roll.put("marginLeftMm", round(t.marginLeftMm()));
+    roll.put("rowWidthMm", round(RollLayout.rowWidthMm(t)));
+    List<Double> columns = new ArrayList<>();
+    for (int c = 0; c < t.columns(); c++) columns.add(round(RollLayout.columnXMm(t, c)));
+    roll.put("columnXMm", columns);
+    roll.put("rowCount", RollLayout.rowCount(t, job.totalLabels()));
+    roll.put("rows", RollLayout.rows(job).stream().map(r -> Map.<String, Object>of("items", r.entries(), "repeat", r.repeat())).toList());
+    return roll;
   }
 
   private static Map<String, Object> element(LabelElement e) {

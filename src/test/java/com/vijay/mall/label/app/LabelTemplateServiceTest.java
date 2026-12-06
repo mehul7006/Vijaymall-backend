@@ -79,7 +79,8 @@ class LabelTemplateServiceTest {
   }
 
   @Test void create_aThermalTemplateIgnoresSheetValues() {
-    created(new Input("t", Kind.THERMAL, 50.0, 40.0, 9, 99, 99.0, 99.0, 999.0, 999.0, BarcodeType.QR, fields()));
+    // columns is "labels across the roll" for a thermal template; one across ignores the gap and margins, and rows never apply
+    created(new Input("t", Kind.THERMAL, 50.0, 40.0, 1, 99, 99.0, 99.0, 999.0, 999.0, BarcodeType.QR, fields()));
     var captor = org.mockito.ArgumentCaptor.forClass(LabelTemplate.class);
     verify(repo).insert(captor.capture(), any());
     assertThat(captor.getValue().columns()).isEqualTo(1);
@@ -105,8 +106,39 @@ class LabelTemplateServiceTest {
       assertInvalid(thermal("x", bad, 25.0, fields()), "widthMm");
       assertInvalid(thermal("x", 50.0, bad, fields()), "heightMm");
     }
-    created(thermal("edge", 10.0, 200.0, new LabelFields(false, NameLanguage.NONE, false, false, false, false, false, false, false, 7, Alignment.LEFT)));
-    created(thermal("edge2", 200.0, 10.0, new LabelFields(false, NameLanguage.NONE, false, false, false, false, false, false, false, 7, Alignment.LEFT)));
+    created(thermal("edge", 20.0, 200.0, new LabelFields(false, NameLanguage.NONE, false, false, false, false, false, false, false, 7, Alignment.LEFT)));
+    created(thermal("edge2", 108.0, 10.0, new LabelFields(false, NameLanguage.NONE, false, false, false, false, false, false, false, 7, Alignment.LEFT)));
+  }
+
+  @Test void create_thermalWidthFitsTheLabelPrinter() {
+    // a 4-inch printer (TSC TA220) feeds rolls from 20 mm and prints 108 mm across
+    for (Double bad : new Double[] {19.9, 108.1, 150.0, 200.0}) {
+      assertInvalid(thermal("x", bad, 25.0, fields()), "widthMm");
+    }
+    created(thermal("tsc 100x50", 100.0, 50.0, fields()));
+  }
+
+  private static Input across(int columns, double w, double gap, double left) {
+    return new Input("across", Kind.THERMAL, w, 25.0, columns, null, gap, null, left, null, BarcodeType.EAN13, fields());
+  }
+
+  @Test void create_thermalRollWithLabelsAcross() {
+    LabelTemplate twoUp = service.validate(across(2, 38, 2, 0), UUID.randomUUID());
+    assertThat(twoUp.columns()).isEqualTo(2);
+    assertThat(twoUp.rows()).isEqualTo(1);
+    assertThat(twoUp.gapXMm()).isEqualTo(2.0);
+    LabelTemplate threeUp = service.validate(across(3, 32, 2, 1), UUID.randomUUID());
+    assertThat(threeUp.columns()).isEqualTo(3);
+    // one across ignores the gap and margin, as before
+    LabelTemplate single = service.validate(across(1, 50, 5, 5), UUID.randomUUID());
+    assertThat(single.gapXMm()).isZero();
+    assertThat(single.marginLeftMm()).isZero();
+    // 3 x 38 mm is wider than the 108 mm the printer prints
+    assertInvalid(across(3, 38, 2, 0), "columns");
+    assertInvalid(across(4, 25, 1, 0), "columns");
+    assertInvalid(across(0, 25, 1, 0), "columns");
+    assertInvalid(across(2, 38, 11, 0), "gapXMm");
+    assertInvalid(across(2, 38, 2, 10.5), "marginLeftMm");
   }
 
   @Test void create_fontSizeAndFieldCombos() {
