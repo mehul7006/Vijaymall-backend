@@ -3,6 +3,7 @@ package com.vijay.mall.pos.app;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -15,15 +16,16 @@ import com.vijay.mall.common.error.ApiException;
 import com.vijay.mall.config.RuntimeSettings;
 import com.vijay.mall.config.Settings;
 import com.vijay.mall.pos.domain.PosRecords.SaleRecord;
+import com.vijay.mall.pos.domain.PosRecords.ShopSetting;
 import com.vijay.mall.pos.infra.BillMessageRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.transaction.support.TransactionTemplate;
 
 class BillWhatsAppServiceTest {
   private static final Instant NOW = Instant.parse("2026-11-21T10:00:00Z");
@@ -32,13 +34,14 @@ class BillWhatsAppServiceTest {
   private final RuntimeSettings settings = mock(RuntimeSettings.class);
   private final PosService pos = mock(PosService.class);
   private final ShopService shop = mock(ShopService.class);
-  private final TransactionTemplate tx = mock(TransactionTemplate.class);
   private BillWhatsAppService service;
 
   @BeforeEach
   void setUp() {
-    service = new BillWhatsAppService(repo, sender, settings, pos, shop, mock(AuditService.class), tx, Clock.fixed(NOW, ZoneOffset.UTC));
+    service = new BillWhatsAppService(repo, sender, settings, pos, shop, mock(AuditService.class), Clock.fixed(NOW, ZoneOffset.UTC));
+    when(settings.getBool(Settings.WHATSAPP_ENABLED)).thenReturn(true);
     when(settings.getBool(Settings.WHATSAPP_BILLS_ENABLED)).thenReturn(true);
+    when(settings.getBool(Settings.WHATSAPP_BILL_LINK)).thenReturn(true);
     when(settings.get(Settings.WHATSAPP_PUBLIC_BASE_URL)).thenReturn("https://shop.example/");
   }
 
@@ -118,6 +121,26 @@ class BillWhatsAppServiceTest {
   void deliverDueDoesNothingWhenSwitchedOff() {
     when(settings.getBool(Settings.WHATSAPP_BILLS_ENABLED)).thenReturn(false);
     service.deliverDue();
-    verify(tx, never()).executeWithoutResult(any());
+    when(settings.getBool(Settings.WHATSAPP_BILLS_ENABLED)).thenReturn(true);
+    when(settings.getBool(Settings.WHATSAPP_ENABLED)).thenReturn(false);
+    service.deliverDue();
+    verify(repo, never()).claimDue(any(), any(), anyInt(), any());
+  }
+
+  @Test
+  void withTheLinkSwitchedOffTheBillGoesOutWithoutOne() throws Exception {
+    SaleRecord s = sale("9876543210");
+    UUID saleId = s.id();
+    when(settings.getBool(Settings.WHATSAPP_BILL_LINK)).thenReturn(false);
+    when(settings.get(Settings.WHATSAPP_PUBLIC_BASE_URL)).thenReturn("");
+    when(pos.get(saleId)).thenReturn(s);
+    ShopSetting info = mock(ShopSetting.class);
+    when(info.shopName()).thenReturn("Vijay");
+    when(shop.get()).thenReturn(info);
+    var m = new BillMessageRepository.Message(UUID.randomUUID(), saleId, "t", "9876543210", "PENDING", 0, null, null, NOW, null, NOW);
+    when(repo.claimDue(eq(NOW), any(), eq(20), eq(null))).thenReturn(List.of(m));
+    when(sender.sendBill("9876543210", "Vijay", "VSM/26-27/000042", "Rs 250.05", null)).thenReturn("wamid.1");
+    service.deliverDue();
+    verify(repo).markSent(m.id(), "wamid.1", NOW);
   }
 }

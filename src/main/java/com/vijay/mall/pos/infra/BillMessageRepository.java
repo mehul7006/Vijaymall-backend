@@ -5,11 +5,11 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
-import org.springframework.transaction.annotation.Transactional;
 
 /** Stores the WhatsApp message of each counter bill ({@code bill_message}). */
 @Repository
@@ -92,11 +92,15 @@ public class BillMessageRepository {
         .param("ids", saleIds).param("now", ts(now)).update();
   }
 
-  /** Claims up to {@code limit} messages that are due, so several servers do not send the same one. Rows stay locked until the transaction ends. */
-  @Transactional
-  public List<Message> claimDue(Instant now, int limit) {
-    return jdbc.sql("select " + COLUMNS + " from bill_message where status = 'PENDING' and next_try_at <= :now order by next_try_at "
-        + "limit :n for update skip locked").param("now", ts(now)).param("n", limit).query(this::row).list();
+  /**
+   * Takes up to {@code limit} due messages until {@code lease}, so nobody else sends them. No row stays locked while WhatsApp is called; if the
+   * server dies meanwhile the messages become due again when the lease ends.
+   * @param saleId only the message of this bill, or null for any
+   */
+  public List<Message> claimDue(Instant now, Instant lease, int limit, UUID saleId) {
+    return jdbc.sql("update bill_message set next_try_at = :lease where id in (select id from bill_message where status = 'PENDING' and next_try_at <= :now "
+        + (saleId == null ? "" : "and sale_id = :s ") + "order by next_try_at limit :n for update skip locked) returning " + COLUMNS)
+        .params(saleId == null ? Map.of() : Map.of("s", saleId)).param("now", ts(now)).param("lease", ts(lease)).param("n", limit).query(this::row).list();
   }
 
   /** Marks a message as delivered to WhatsApp. */

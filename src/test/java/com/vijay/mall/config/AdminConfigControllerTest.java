@@ -24,6 +24,7 @@ class AdminConfigControllerTest {
   private RuntimeSettings settings;
   private BootstrapStatus bootstrap;
   private ConnectionTester razorpay;
+  private final MasterPassword master = mock(MasterPassword.class);
   private AdminConfigController controller;
 
   @BeforeEach
@@ -34,7 +35,7 @@ class AdminConfigControllerTest {
     when(razorpay.target()).thenReturn("razorpay");
     var other = mock(ConnectionTester.class);
     when(other.target()).thenReturn("fcm");
-    controller = new AdminConfigController(settings, bootstrap, List.of(other, razorpay));
+    controller = new AdminConfigController(settings, bootstrap, List.of(other, razorpay), master);
     Jwt jwt = Jwt.withTokenValue("t").header("alg", "HS256").subject(admin.toString()).claim("role", "ADMIN")
         .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build();
     SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(jwt, null));
@@ -70,16 +71,17 @@ class AdminConfigControllerTest {
 
   @Test
   void viewGroupsTheRowsAndSaveReturnsTheFreshView() {
+    when(master.open(admin, "tok")).thenReturn(true);
     var row = new RuntimeSettings.Row("k", "PAYMENT", "Online payment", "STRING", "Label", "", false, true, "v", "DATABASE", List.of(), null, null, false);
     when(settings.view()).thenReturn(List.of(row, row));
     when(settings.issues()).thenReturn(List.of("careful"));
     var changes = List.of(new RuntimeSettings.Change("k", "v"));
-    var view = controller.save(new AdminConfigController.SaveBody(changes));
+    var view = controller.save(new AdminConfigController.SaveBody(changes), "tok");
     verify(settings).save(changes, admin);
     assertThat(view.groups()).hasSize(1);
     assertThat(view.groups().get(0).items()).hasSize(2);
     assertThat(view.issues()).containsExactly("careful");
-    assertThat(controller.get().groups()).hasSize(1);
+    assertThat(controller.get("tok").groups()).hasSize(1);
     when(bootstrap.items()).thenReturn(List.of());
     assertThat(controller.bootstrap()).isEmpty();
   }

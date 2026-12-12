@@ -19,6 +19,7 @@ import java.util.UUID;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -147,7 +148,9 @@ public class SecurityConfig {
 
   @Bean
   SecurityFilterChain filterChain(HttpSecurity http, JsonMapper om,
-                                  UserRepository users, AppCaches caches) throws Exception {
+                                  UserRepository users, AppCaches caches,
+                                  @Value("${app.web-dir:}") String webDir) throws Exception {
+    boolean servesApp = webDir != null && !webDir.isBlank();
     AuthenticationEntryPoint entry = (req, res, ex) -> {
       if (ex instanceof DatabaseBusyAuthenticationException) writeBusy(res, om);
       else write(res, om, HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Please sign in again");
@@ -170,7 +173,7 @@ public class SecurityConfig {
         .authorizeHttpRequests(a -> a
             // The stream is authorized when it opens; its later async dispatch (when it ends) must not be checked again.
             .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
-            .requestMatchers("/api/v1/auth/**", "/api/v1/payments/webhook/**", "/api/v1/public/bills/*",
+            .requestMatchers("/api/v1/auth/**", "/api/v1/payments/webhook/**", "/api/v1/public/bills/*", "/api/v1/public/version", "/api/v1/public/update", "/api/v1/public/update/setup",
                 "/actuator/health", "/actuator/health/**", "/img/**",
                 // Served only on the private management port (ManagementPortGuard refuses to start otherwise), where Prometheus scrapes it.
                 "/actuator/prometheus",
@@ -180,6 +183,9 @@ public class SecurityConfig {
                 "/api/v1/products/*/reviews", "/api/v1/products/*/images", "/api/v1/hot-sale", "/api/v1/shop-settings", "/api/v1/coupons",
                 "/api/v1/product-groups", "/api/v1/product-groups/*", "/api/v1/product-groups/*/reviews", "/api/v1/units").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/v1/flash-sales/active", "/api/v1/flash-sales/upcoming").permitAll()
+            // The web app's own files (app.web-dir, see WebConfig): anything read outside /api is public, only when the app is served here.
+            .requestMatchers(req -> servesApp && ("GET".equals(req.getMethod()) || "HEAD".equals(req.getMethod()))
+                && !req.getRequestURI().startsWith("/api/")).permitAll()
             // Counter staff (CASHIER) work the orders too; everything else under /admin stays admin-only.
             .requestMatchers("/api/v1/admin/orders", "/api/v1/admin/orders/**").hasAnyRole("ADMIN", "CASHIER")
             // Flash sales are set up by the shop staff too (admin and cashier).

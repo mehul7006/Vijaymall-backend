@@ -18,7 +18,7 @@ public class CorsConfig {
 
   static final List<String> METHODS = List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
   /** Request headers a browser may send: the sign-in token, JSON, the repeat-safe key and the conditional-GET validator. */
-  static final List<String> HEADERS = List.of("Authorization", "Content-Type", "Idempotency-Key", "Accept", "If-None-Match");
+  static final List<String> HEADERS = List.of("Authorization", "Content-Type", "Idempotency-Key", "Accept", "If-None-Match", "X-Master-Token");
   /** Response headers a browser script may read (ETag for revalidation, Retry-After after a 429, the trace id for support). */
   static final List<String> EXPOSED = List.of("ETag", "Retry-After", "X-Trace-Id");
 
