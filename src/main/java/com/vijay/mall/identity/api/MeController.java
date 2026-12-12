@@ -1,5 +1,6 @@
 package com.vijay.mall.identity.api;
 
+import com.vijay.mall.common.error.ApiException;
 import com.vijay.mall.common.security.CurrentUser;
 import com.vijay.mall.identity.app.AccountDeletionService;
 import com.vijay.mall.identity.app.ProfileService;
@@ -42,25 +43,51 @@ public class MeController {
    */
   public record ProfileInput(@Size(min = 1, max = 80) String name, @Pattern(regexp = "^$|\\d{10}", message = "must be 10 digits") String mobile) {}
   /**
-   * Request body for adding or editing a delivery address.
+   * Request body for adding or editing a delivery address. Send it in parts ({@code houseNo} and the others), or
+   * the older way with only {@code line1}; one of {@code houseNo} and {@code line1} is required.
    * @param label short name such as Home or Office
-   * @param line1 house number and street
+   * @param line1 house number and street; leave it out when sending {@code houseNo}, the server then fills it with
+   *              the house number and society joined
    * @param area locality or area
    * @param pincode postal code, exactly 6 digits
    * @param isDefault true to make this the default address; null or false leaves the default unchanged
    * @param phone optional contact phone for the delivery: blank, or exactly 10 digits
+   * @param houseNo house or flat number
+   * @param society optional society, building or street name
+   * @param landmark optional nearby landmark
+   * @param postOffice optional post office
+   * @param city city or village; required when {@code houseNo} is sent
    */
-  public record AddressInput(@NotBlank @Size(max = 30) String label, @NotBlank @Size(max = 200) String line1, @NotBlank @Size(max = 80) String area,
+  public record AddressInput(@NotBlank @Size(max = 30) String label, @Size(max = 200) String line1, @NotBlank @Size(max = 80) String area,
                              @NotBlank @Pattern(regexp = "^$|\\d{6}", message = "must be 6 digits") String pincode, Boolean isDefault,
-                             @Pattern(regexp = "^$|\\d{10}", message = "must be 10 digits") String phone) {
-    /** An address input without a phone. */
+                             @Pattern(regexp = "^$|\\d{10}", message = "must be 10 digits") String phone,
+                             @Size(max = 60) String houseNo, @Size(max = 120) String society, @Size(max = 120) String landmark,
+                             @Size(max = 80) String postOffice, @Size(max = 80) String city) {
+    /** An address input in the older form, without parts. */
+    public AddressInput(String label, String line1, String area, String pincode, Boolean isDefault, String phone) {
+      this(label, line1, area, pincode, isDefault, phone, null, null, null, null, null);
+    }
+
+    /** An address input without a phone or parts. */
     public AddressInput(String label, String line1, String area, String pincode, Boolean isDefault) {
       this(label, line1, area, pincode, isDefault, null);
     }
 
     Address toAddress() {
-      return new Address(null, label, line1, area, pincode, Boolean.TRUE.equals(isDefault), phone == null || phone.isBlank() ? null : phone);
+      String house = trim(houseNo);
+      String street = trim(line1);
+      if (house != null) {
+        if (trim(city) == null) throw ApiException.validation("city", "must not be blank");
+        // line1 stays filled for older app versions and order screens: the house number and society joined
+        street = trim(society) == null ? house : house + ", " + trim(society);
+      } else if (street == null) {
+        throw ApiException.validation("houseNo", "must not be blank");
+      }
+      return new Address(null, label.trim(), street, area.trim(), pincode.trim(), Boolean.TRUE.equals(isDefault), trim(phone),
+          house, trim(society), trim(landmark), trim(postOffice), trim(city));
     }
+
+    private static String trim(String s) { return s == null || s.isBlank() ? null : s.trim(); }
   }
   /**
    * Request body to register a phone for push notifications.

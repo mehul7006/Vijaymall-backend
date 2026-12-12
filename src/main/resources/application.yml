@@ -160,6 +160,17 @@ app:
     # Comma separated origin patterns allowed to call the API from a browser (Flutter web). Empty = none.
     allowed-origin-patterns: ${CORS_ORIGINS:}
   bootstrap-admin-email: ${ADMIN_EMAIL:}
+  # PBKDF2 hash of the shop's master password (the Windows installer writes it). Blank = the sensitive settings are not locked.
+  master-password-hash: ${MASTER_PASSWORD_HASH:}
+  update:
+    # Folder the new installer is downloaded to, and the Windows scheduled task that runs it. Both are set by the Windows installer only;
+    # blank = this server can say that a new version exists but cannot install it.
+    dir: ${UPDATE_DIR:}
+    task: ${UPDATE_TASK:}
+    # Where releases are read from (changed only for testing)
+    host: ${UPDATE_HOST:https://github.com}
+  # Folder of the built Flutter web app to serve on the API's port (the Windows installer sets it). Blank = the API only.
+  web-dir: ${WEB_DIR:}
   images-dir: ${IMAGES_DIR:./data/images}
   # Private files (purchase invoice scans): never served as static files, only through authenticated admin endpoints. Keep it on a volume.
   files-dir: ${FILES_DIR:./data/files}

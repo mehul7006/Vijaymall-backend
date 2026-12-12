@@ -6,6 +6,8 @@ Conventions as in 10-customer-catalog-wallet-etc.md (Bearer token, camelCase, mo
 
 **Status of this integration: built and tested against an in-JVM fake of Paytm only. Nothing has run against a real Paytm server.** See "Before go-live" at the end. Do not promise the owner that card payments work until the sandbox run is done.
 
+**Since 1.1.0:** the `PAYTM` group and `pos.terminalProvider` are protected by the master password: `GET /api/v1/admin/config` leaves them out (`locked: true`) and `PUT` answers 403 `MASTER_LOCKED` unless the `X-Master-Token` header from `POST /api/v1/admin/master/unlock` is sent. The sale request no longer sends `displayInfo`, and the merchant reference is kept to 32 characters.
+
 ## The unified model in one minute
 
 - Each Paytm machine (a row of `payment_terminal`) has its own bank-module money account: kind `CARD_TERMINAL`, provider `paytm`, identifier = terminal id, name = machine name, optional `settlesToAccountId` = the BANK it pays out into. It is made when the machine is added (and by a one-off migration for machines that existed before), and the two are kept in step: switching the machine off switches its account off and the other way round.

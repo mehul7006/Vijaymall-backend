@@ -18,6 +18,12 @@ class AddressEntity extends BaseEntity {
   String pincode;
   /** Optional contact phone of the address (10 digits). */
   String phone;
+  /** Address parts (all optional; older addresses only have line1). */
+  String houseNo;
+  String society;
+  String landmark;
+  String postOffice;
+  String city;
   @Column(name = "is_default") boolean defaultAddress;
   Instant createdAt;
 

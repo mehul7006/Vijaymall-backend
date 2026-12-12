@@ -11,11 +11,13 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -39,9 +41,10 @@ public class AdminConfigController {
    * What the config screen loads.
    * @param groups all settings, grouped
    * @param issues plain-language warnings about half-finished set-ups
+   * @param locked true while the sensitive settings are left out because the master password was not typed
    */
   @Schema(name = "ConfigView")
-  public record View(List<Group> groups, List<String> issues) {}
+  public record View(List<Group> groups, List<String> issues, boolean locked) {}
 
   /**
    * Body of the save call.
@@ -60,34 +63,52 @@ public class AdminConfigController {
   private final RuntimeSettings settings;
   private final BootstrapStatus bootstrap;
   private final List<ConnectionTester> testers;
+  private final MasterPassword master;
 
   /** Creates the controller. */
-  public AdminConfigController(RuntimeSettings settings, BootstrapStatus bootstrap, List<ConnectionTester> testers) {
+  public AdminConfigController(RuntimeSettings settings, BootstrapStatus bootstrap, List<ConnectionTester> testers, MasterPassword master) {
+    this.master = master;
     this.settings = settings;
     this.bootstrap = bootstrap;
     this.testers = testers;
   }
 
-  private View view() {
+  private View view(boolean open) {
     Map<String, Group> groups = new LinkedHashMap<>();
     for (RuntimeSettings.Row r : settings.view()) {
+      if (!open && Settings.find(r.key()).sensitive()) continue;
       groups.computeIfAbsent(r.group(), g -> new Group(g, r.groupLabel(), new ArrayList<>())).items().add(r);
     }
-    return new View(List.copyOf(groups.values()), settings.issues());
+    return new View(List.copyOf(groups.values()), settings.issues(), !open);
   }
 
-  /** All runtime settings with where each value comes from; secrets are reported only as set or not set. */
+  /**
+   * All runtime settings with where each value comes from; secrets are reported only as set or not set. While a master password is set and
+   * the call carries no valid {@code X-Master-Token}, the sensitive settings are left out and {@code locked} is true.
+   */
   @GetMapping
-  public View get() { return view(); }
+  public View get(@RequestHeader(name = AdminMasterController.HEADER, required = false) String masterToken) {
+    return view(master.open(CurrentUser.id(), masterToken));
+  }
 
   /**
    * Saves the listed settings together or not at all. A blank value clears a setting (back to the server's own value or default); a
-   * secret you do not list stays as it is. Takes effect straight away, no restart.
+   * secret you do not list stays as it is. Takes effect straight away, no restart. 403 {@code MASTER_LOCKED} when a sensitive setting is
+   * listed while the lock is closed (nothing is saved then).
    */
   @PutMapping
-  public View save(@Valid @RequestBody SaveBody body) {
+  public View save(@Valid @RequestBody SaveBody body, @RequestHeader(name = AdminMasterController.HEADER, required = false) String masterToken) {
+    boolean open = master.open(CurrentUser.id(), masterToken);
+    if (!open) {
+      for (RuntimeSettings.Change c : body.changes()) {
+        Settings.Def d = c == null || c.key() == null ? null : Settings.find(c.key());
+        if (d != null && d.sensitive()) {
+          throw new ApiException(HttpStatus.FORBIDDEN, "MASTER_LOCKED", "This setting is protected by the master password", Map.of("key", d.key()));
+        }
+      }
+    }
     settings.save(body.changes(), CurrentUser.id());
-    return view();
+    return view(open);
   }
 
   /** The settings the server needs before it can open the database; read-only, values never shown. */

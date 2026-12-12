@@ -325,4 +325,39 @@ class CatalogAdminGapsIT extends IntegrationTestBase {
     assertThat(fields).containsKeys("delta", "coins");
     assertThat(fields.get("delta")).isEqualTo(fields.get("coins"));
   }
+
+  // ---------- two pictures a product ----------
+  @Test
+  @SuppressWarnings("unchecked")
+  void aProductKeepsAtMostTwoPicturesOnEveryPackAndTheShopReadsThem() throws Exception {
+    String admin = adminToken();
+    String id1 = (String) newProduct(admin, newCategory(admin), Map.of()).get("id");
+    String id2 = (String) newVariant(admin, id1, "500 g").get("id");
+    String shop = "/api/v1/products/" + id2 + "/images";
+
+    // no picture yet: the "second" upload becomes the main one
+    var first = upload("/api/v1/admin/products/" + id1 + "/images/2", png());
+    assertThat(first.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat((List<String>) first.getBody().get("images")).hasSize(1);
+    assertThat(imageOf(admin, id1)).isNotNull();
+
+    // the real second picture, on every pack; a new upload replaces it (never a third)
+    upload("/api/v1/admin/products/" + id1 + "/images/2", png());
+    var again = upload("/api/v1/admin/products/" + id1 + "/images/2", png());
+    List<String> two = (List<String>) again.getBody().get("images");
+    assertThat(two).hasSize(2).doesNotHaveDuplicates();
+    var guest = client().get().uri(shop).retrieve().toEntity(Map.class);
+    assertThat(guest.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat((List<String>) guest.getBody().get("images")).isEqualTo(two);
+
+    // removing the main picture moves the second one up
+    var removed = call(org.springframework.http.HttpMethod.DELETE, "/api/v1/admin/products/" + id1 + "/images/1", admin, null, null);
+    assertThat((List<String>) removed.getBody().get("images")).containsExactly(two.get(1));
+    assertThat(imageOf(admin, id2)).isEqualTo(two.get(1));
+    assertThat(call(org.springframework.http.HttpMethod.DELETE, "/api/v1/admin/products/" + id1 + "/images/3", admin, null, null)
+        .getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    // the shop cannot see the pictures of a switched-off product
+    jdbc.update("update product set active = false where id = ?::uuid", id2);
+    assertThat(get(shop, null).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+  }
 }

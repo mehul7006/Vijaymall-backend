@@ -242,4 +242,15 @@ class PosInfraCoverageTest {
     verify(em).createNativeQuery(org.mockito.ArgumentMatchers.contains("left join credit_account a on a.user_id = u.id where u.role = 'CUSTOMER' order by"));
     verify(q).setParameter("o", 10L);
   }
+
+  @Test void nextFreePlu_isOneMoreThanTheHighestNumericCodeAndNeverBelowTheFirst() {
+    PosProductJpa pos = mock(PosProductJpa.class);
+    PosCatalogRepository repo = new PosCatalogRepository(pos, mock(PosBarcodeJpa.class));
+    when(pos.allPlus()).thenReturn(java.util.List.of());
+    assertThat(repo.nextFreePlu(101)).contains("101");
+    when(pos.allPlus()).thenReturn(java.util.List.of("101", "7", "abc"));
+    assertThat(repo.nextFreePlu(101)).contains("102");
+    when(pos.allPlus()).thenReturn(java.util.List.of("99999"));
+    assertThat(repo.nextFreePlu(101)).isEmpty();
+  }
 }

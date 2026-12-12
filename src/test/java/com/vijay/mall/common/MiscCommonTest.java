@@ -31,7 +31,7 @@ class MiscCommonTest {
   void imagesAreServedFromTheConfiguredFolder() {
     var props = new AppProps(null, null, null, "./some/images", null, null);
     var registry = mock(ResourceHandlerRegistry.class, RETURNS_DEEP_STUBS);
-    new WebConfig(props).addResourceHandlers(registry);
+    new WebConfig(props, "").addResourceHandlers(registry);
     verify(registry).addResourceHandler("/img/**");
   }
 }

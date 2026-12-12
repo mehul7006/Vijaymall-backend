@@ -4,6 +4,7 @@ import com.vijay.mall.common.cache.AppCaches;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -25,7 +26,8 @@ public final class Settings {
   public enum Group {
     PAYMENT("Online payment"), PUSH("Push notifications"), SMS("SMS login codes"), EMAIL("E-mail login codes"),
     PAYTM("Paytm card machine"), LOGGING("Logging"), CACHE("Caching"), DELIVERY("Delivery"), COUNTER("Counter rules"), GST("GST and bills"), INVENTORY("Stock and lots"), SECURITY("Security"),
-    COUPONS("Coupons and returns"), BARCODE("Barcodes and labels"), WHATSAPP("WhatsApp bills");
+    COUPONS("Coupons and returns"), BARCODE("Barcodes and labels"), WHATSAPP("WhatsApp connection"),
+    WHATSAPP_NOTIFY("WhatsApp notifications"), UPDATES("App updates");
 
     /** The heading shown to the admin. */
     public final String label;
@@ -41,7 +43,16 @@ public final class Settings {
                     long min, long max, int maxLength, boolean restart) {
     /** Whether the value is a secret that is encrypted and never shown. */
     public boolean secret() { return type == Type.SECRET; }
+
+    /**
+     * Whether the setting is hidden until the admin has typed the master password (see {@link MasterPassword}): every secret, and the
+     * rest of what connects the shop to a payment, message or update service.
+     */
+    public boolean sensitive() { return secret() || SENSITIVE_GROUPS.contains(group) || SENSITIVE_KEYS.contains(key); }
   }
+
+  private static final Set<Group> SENSITIVE_GROUPS = Set.of(Group.PAYTM, Group.PUSH, Group.SMS, Group.EMAIL, Group.SECURITY, Group.WHATSAPP, Group.UPDATES);
+  private static final Set<String> SENSITIVE_KEYS = Set.of("razorpay.keyId", "payment.onlineProvider", "pos.terminalProvider");
 
   private static Def text(String key, Group g, String label, String help, String env, String fallback, int maxLength) {
     return new Def(key, g, Type.STRING, label, help, env, fallback, List.of(), 0, 0, maxLength, false);
@@ -269,11 +280,37 @@ public final class Settings {
       "On: the till sends the bill to the printer as soon as the payment succeeds (cash, UPI, card or card machine). Off: the cashier presses Print.",
       "app.pos.auto-print-slip", "true");
 
-  // ---- WhatsApp bills
-  /** Master switch for sending the bill on WhatsApp. */
-  public static final Def WHATSAPP_BILLS_ENABLED = flag("whatsapp.billsEnabled", Group.WHATSAPP, "Send bills on WhatsApp",
-      "On: when a counter bill has a customer mobile number, the bill is sent to that number on WhatsApp by itself. Off: nothing is sent. "
-          + "Needs the WhatsApp details below.", "app.whatsapp.bills-enabled", "false");
+  // ---- WhatsApp: what is sent
+  /** Master switch over every WhatsApp message; the single switches below keep their own state while it is off. */
+  public static final Def WHATSAPP_ENABLED = flag("whatsapp.enabled", Group.WHATSAPP_NOTIFY, "All WhatsApp messages",
+      "Off: nothing at all is sent on WhatsApp, whatever the switches below say. On: each message follows its own switch.", "app.whatsapp.enabled", "true");
+  /** Switch for sending the counter bill on WhatsApp. */
+  public static final Def WHATSAPP_BILLS_ENABLED = flag("whatsapp.billsEnabled", Group.WHATSAPP_NOTIFY, "Bill made at the counter",
+      "On: when a counter bill has a customer mobile number, the bill is sent to that number on WhatsApp by itself. Off: no bill is sent.",
+      "app.whatsapp.bills-enabled", "false");
+
+  private static Def notify(String event, String label, String help) {
+    return flag("whatsapp.notify." + event, Group.WHATSAPP_NOTIFY, label, help, "app.whatsapp.notify." + event, "false");
+  }
+
+  /** Message when an online order is placed (an online-paid order: once the payment has arrived). */
+  public static final Def WHATSAPP_NOTIFY_PLACED = notify("orderPlaced", "Order placed", "Sent when the order reaches the shop. An order paid online counts as placed once the money has arrived.");
+  /** Message when staff confirm an order. */
+  public static final Def WHATSAPP_NOTIFY_CONFIRMED = notify("orderConfirmed", "Order confirmed", "Sent when staff accept the order.");
+  /** Message when an order is packed. */
+  public static final Def WHATSAPP_NOTIFY_PACKED = notify("orderPacked", "Packed, ready to dispatch", "Sent when the order is marked packed.");
+  /** Message when a pickup order can be collected. */
+  public static final Def WHATSAPP_NOTIFY_READY = notify("orderReady", "Ready for pickup", "Pickup orders: sent when the customer can come and collect.");
+  /** Message when a delivery order leaves the shop. */
+  public static final Def WHATSAPP_NOTIFY_OUT = notify("orderOut", "Out for delivery", "Delivery orders: sent when the order leaves the shop.");
+  /** Message when an order has been delivered or picked up. */
+  public static final Def WHATSAPP_NOTIFY_DELIVERED = notify("orderDelivered", "Delivered or picked up", "Sent when the order is handed over.");
+  /** Message when an order is cancelled or rejected. */
+  public static final Def WHATSAPP_NOTIFY_CANCELLED = notify("orderCancelled", "Cancelled or rejected", "Sent when the order is cancelled, with the shop's reason when there is one.");
+  /** Message when a return on an online order is accepted. */
+  public static final Def WHATSAPP_NOTIFY_RETURN = notify("orderReturn", "Return accepted", "Sent when staff accept returned items of an online order.");
+
+  // ---- WhatsApp: how it is sent
   /** Phone number id of the WhatsApp Business number (Meta Cloud API). */
   public static final Def WHATSAPP_PHONE_NUMBER_ID = text("whatsapp.phoneNumberId", Group.WHATSAPP, "WhatsApp phone number id",
       "From Meta for Developers > your app > WhatsApp > API setup (a long number, not the phone number itself).", "app.whatsapp.phone-number-id", "", 40);
@@ -281,9 +318,17 @@ public final class Settings {
   public static final Def WHATSAPP_ACCESS_TOKEN = secret("whatsapp.accessToken", Group.WHATSAPP, "WhatsApp access token",
       "A permanent token of a system user. Leave blank to keep the saved one.", "app.whatsapp.access-token", 600);
   /** Name of the approved message template. */
-  public static final Def WHATSAPP_TEMPLATE = text("whatsapp.template", Group.WHATSAPP, "WhatsApp template name",
+  public static final Def WHATSAPP_TEMPLATE = text("whatsapp.template", Group.WHATSAPP, "WhatsApp bill template name",
       "An approved UTILITY template with four body values in this order: {{1}} shop name, {{2}} bill number, {{3}} amount (for example Rs 250.00), "
-          + "{{4}} link to the bill.", "app.whatsapp.template", "", 100);
+          + "{{4}} link to the bill (leave {{4}} out when 'Bill message has a link' is off).", "app.whatsapp.template", "", 100);
+  /** Whether the bill message carries the link (fourth template value). */
+  public static final Def WHATSAPP_BILL_LINK = flag("whatsapp.billLink", Group.WHATSAPP, "Bill message has a link",
+      "On: the template has a fourth value, a link to the full bill, which needs a public https address. Off: the template has only three values "
+          + "(shop, bill number, amount) and works for a shop server customers cannot open.", "app.whatsapp.bill-link", "true");
+  /** Name of the approved template of the order messages. */
+  public static final Def WHATSAPP_ORDER_TEMPLATE = text("whatsapp.orderTemplate", Group.WHATSAPP, "WhatsApp order template name",
+      "An approved UTILITY template used for every order message, with four body values in this order: {{1}} shop name, {{2}} order number, "
+          + "{{3}} what happened (for example: is packed and ready to dispatch), {{4}} order total.", "app.whatsapp.order-template", "", 100);
   /** Language code of the template. */
   public static final Def WHATSAPP_LANGUAGE = text("whatsapp.language", Group.WHATSAPP, "WhatsApp template language",
       "The language code the template was approved in, such as en or gu.", "app.whatsapp.language", "en", 10);
@@ -294,6 +339,15 @@ public final class Settings {
   /** Address of the WhatsApp Cloud API (changed only for testing). */
   public static final Def WHATSAPP_API_BASE_URL = text("whatsapp.apiBaseUrl", Group.WHATSAPP, "WhatsApp API address (optional)",
       "Leave blank for the standard address. Must start with https://.", "app.whatsapp.api-base-url", "", 300);
+
+  // ---- app updates
+  /** The GitHub repository whose releases hold new versions. */
+  public static final Def UPDATE_REPOSITORY = text("update.repository", Group.UPDATES, "GitHub repository with the releases",
+      "Owner and name, for example my-shop/vijay-releases. It must be public (it holds only the installer, never the source code). Blank = no update check.",
+      "app.update.repository", "", 140);
+  /** Whether the server looks for a new version by itself. */
+  public static final Def UPDATE_AUTO_CHECK = flag("update.autoCheck", Group.UPDATES, "Look for new versions automatically",
+      "On: the server looks every 6 hours and shows a notice to the admin. Nothing is installed until an admin presses Update now.", "app.update.auto-check", "true");
 
   // ---- GST and bills
   /** Whether counter bill totals are rounded to the nearest rupee. */
@@ -374,8 +428,10 @@ public final class Settings {
       PAYTM_WAIT_SECONDS, PAYTM_AUTO_ACCEPT, PAYTM_PAYMENT_MODE, PAYTM_TIMEOUT_CONFIG, PAYTM_SETTLEMENT_ENABLED, PAYTM_SETTLEMENT_AUTH,
       PAYTM_SETTLEMENT_TOKEN, PAYTM_SETTLEMENT_CLIENT_ID, PAYTM_SETTLEMENT_BASE_URL, PAYTM_SETTLEMENT_SYNC_DAYS,
       BANK_REQUIRE_ACCOUNT, PAYMENT_GATEWAY_ACCOUNT, ONLINE_PROVIDER, SETTLEMENT_DAYS, POS_DEFAULT_ACCOUNT_CASH, POS_DEFAULT_ACCOUNT_UPI, POS_DEFAULT_ACCOUNT_CARD, POS_TERMINAL_PROVIDER,
-      PRINT_AUTO_SLIP, WHATSAPP_BILLS_ENABLED, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_ACCESS_TOKEN, WHATSAPP_TEMPLATE, WHATSAPP_LANGUAGE,
-      WHATSAPP_PUBLIC_BASE_URL, WHATSAPP_API_BASE_URL,
+      PRINT_AUTO_SLIP, WHATSAPP_ENABLED, WHATSAPP_BILLS_ENABLED, WHATSAPP_NOTIFY_PLACED, WHATSAPP_NOTIFY_CONFIRMED, WHATSAPP_NOTIFY_PACKED,
+      WHATSAPP_NOTIFY_READY, WHATSAPP_NOTIFY_OUT, WHATSAPP_NOTIFY_DELIVERED, WHATSAPP_NOTIFY_CANCELLED, WHATSAPP_NOTIFY_RETURN,
+      WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_ACCESS_TOKEN, WHATSAPP_TEMPLATE, WHATSAPP_BILL_LINK, WHATSAPP_ORDER_TEMPLATE, WHATSAPP_LANGUAGE,
+      WHATSAPP_PUBLIC_BASE_URL, WHATSAPP_API_BASE_URL, UPDATE_REPOSITORY, UPDATE_AUTO_CHECK,
       FCM_SERVICE_ACCOUNT, SMS_CHANNEL, SMS_HTTP_URL, SMS_HTTP_METHOD, SMS_HTTP_HEADERS, SMS_HTTP_BODY, SMS_SENDER_ID, SMS_DLT_TEMPLATE_ID,
       SMS_MESSAGE, OTP_CHANNEL, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, OTP_FROM, LOG_LEVEL_APP, LOG_LEVEL_ROOT, LOG_LEVEL_SQL,
       LOG_RETENTION_DAYS, DELIVERY_FEE, DELIVERY_FREE_ABOVE, POS_CASHIER_RETURN_DAYS, POS_CASHIER_DISCOUNT_PERCENT, POS_REQUIRE_OPEN_SHIFT,

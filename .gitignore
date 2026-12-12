@@ -6,3 +6,10 @@ build/
 .env
 data/
 hs_err_pid*.log
+# installer: downloaded tools and everything that is built
+/installer/tools/
+/installer/output/
+/installer/desktop/bin/
+/installer/desktop/generated/
+# settings with passwords
+/deploy/*.env

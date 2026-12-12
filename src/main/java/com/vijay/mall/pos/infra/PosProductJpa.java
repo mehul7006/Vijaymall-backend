@@ -19,6 +19,10 @@ import org.springframework.data.repository.query.Param;
 interface PosProductJpa extends JpaRepository<ProductPosEntity, UUID> {
   Optional<ProductPosEntity> findByPlu(String plu);
 
+  /** Every item code in use (to find the next free one for a new weighed item). */
+  @Query("select p.plu from ProductPosEntity p where p.plu is not null")
+  List<String> allPlus();
+
   @Query("select max(p.updatedAt) from ProductPosEntity p")
   Instant lastChange();
 

@@ -146,7 +146,7 @@ public class PosController {
   @GetMapping("/shop")
   public ShopView shop() {
     return ShopView.of(shop.get(), pos.roundOffMode(), settings == null || settings.getBool(Settings.PRINT_AUTO_SLIP),
-        settings != null && settings.getBool(Settings.WHATSAPP_BILLS_ENABLED), settings == null || settings.getBool(Settings.BANK_REQUIRE_ACCOUNT));
+        whatsapp != null && whatsapp.enabled(), settings == null || settings.getBool(Settings.BANK_REQUIRE_ACCOUNT));
   }
 
   private RuntimeSettings settings;

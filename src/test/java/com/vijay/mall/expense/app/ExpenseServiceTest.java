@@ -17,6 +17,7 @@ import com.vijay.mall.expense.infra.ExpenseRepository.Expense;
 import com.vijay.mall.expense.infra.ExpenseRepository.Head;
 import com.vijay.mall.payment.app.MoneyAccountService;
 import com.vijay.mall.payment.infra.MoneyAccountRepository.Account;
+import com.vijay.mall.payroll.infra.PayrollRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -30,7 +31,8 @@ class ExpenseServiceTest {
   private static final Instant NOW = Instant.parse("2026-11-21T10:00:00Z");
   private final ExpenseRepository repo = mock(ExpenseRepository.class);
   private final MoneyAccountService accounts = mock(MoneyAccountService.class);
-  private final ExpenseService service = new ExpenseService(repo, accounts, mock(AuditService.class), Clock.fixed(NOW, ZoneOffset.UTC));
+  private final PayrollRepository staff = mock(PayrollRepository.class);
+  private final ExpenseService service = new ExpenseService(repo, staff, accounts, mock(AuditService.class), Clock.fixed(NOW, ZoneOffset.UTC));
   private final UUID actor = UUID.randomUUID();
   private final Head rent = new Head(UUID.randomUUID(), "Rent", true);
 
@@ -56,7 +58,7 @@ class ExpenseServiceTest {
     ArgumentCaptor<String> source = ArgumentCaptor.forClass(String.class);
     verify(accounts).postFromSource(eq(actor), eq(cash.id()), eq("OUT"), eq(500_000L), eq(NOW), any(), eq("EXPENSE"), source.capture());
     assertThat(source.getValue()).isEqualTo(e.id().toString());
-    verify(repo).insert(eq(e.id()), eq(rent.id()), eq(500_000L), eq(cash.id()), eq(NOW), eq("Landlord"), eq(""), eq(""), eq(actor), eq(NOW));
+    verify(repo).insert(eq(e.id()), eq(rent.id()), eq(500_000L), eq(cash.id()), eq(NOW), eq("Landlord"), eq(""), eq(""), eq(actor), eq(NOW), org.mockito.ArgumentMatchers.isNull());
   }
 
   @Test
@@ -85,7 +87,7 @@ class ExpenseServiceTest {
     when(accounts.get(off.id())).thenReturn(off);
     assertThatThrownBy(() -> service.add(actor, new ExpenseService.Input(rent.id(), 100, off.id(), null, null, null, null)))
         .isInstanceOf(ApiException.class);
-    verify(repo, never()).insert(any(), any(), org.mockito.ArgumentMatchers.anyLong(), any(), any(), any(), any(), any(), any(), any());
+    verify(repo, never()).insert(any(), any(), org.mockito.ArgumentMatchers.anyLong(), any(), any(), any(), any(), any(), any(), any(), any());
   }
 
   @Test

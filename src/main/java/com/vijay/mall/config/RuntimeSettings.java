@@ -216,12 +216,27 @@ public class RuntimeSettings implements MeterBinder {
     if ("email".equals(get(Settings.OTP_CHANNEL)) && "localhost".equals(get(Settings.SMTP_HOST))) {
       out.add("E-mail login codes are on but the SMTP server is still localhost: no e-mail will arrive.");
     }
+    out.addAll(whatsappIssues());
     if (!undecryptable.isEmpty()) {
       out.add("These saved secrets could not be read (the encryption key changed?): " + String.join(", ", new TreeSet<>(undecryptable))
           + ". Enter them again.");
     }
     if (!crypto.available()) out.add("CONFIG_ENCRYPTION_KEY is not set on the server: secrets (keys, passwords) cannot be saved from this screen.");
     return out;
+  }
+
+  private List<String> whatsappIssues() {
+    if (!getBool(Settings.WHATSAPP_ENABLED)) return List.of();
+    boolean bills = getBool(Settings.WHATSAPP_BILLS_ENABLED);
+    boolean orders = Settings.ALL.stream().anyMatch(d -> d.key().startsWith("whatsapp.notify.") && getBool(d));
+    if (!bills && !orders) return List.of();
+    List<String> missing = new ArrayList<>();
+    if (!isSet(Settings.WHATSAPP_PHONE_NUMBER_ID)) missing.add("the phone number id");
+    if (!isSet(Settings.WHATSAPP_ACCESS_TOKEN)) missing.add("the access token");
+    if (bills && !isSet(Settings.WHATSAPP_TEMPLATE)) missing.add("the bill template name");
+    if (orders && !isSet(Settings.WHATSAPP_ORDER_TEMPLATE)) missing.add("the order template name");
+    if (bills && getBool(Settings.WHATSAPP_BILL_LINK) && !isSet(Settings.WHATSAPP_PUBLIC_BASE_URL)) missing.add("the public address for the bill link");
+    return missing.isEmpty() ? List.of() : List.of("WhatsApp messages are switched on but cannot be sent. Missing: " + String.join(", ", missing) + ".");
   }
 
   // ---------- saving ----------
@@ -373,7 +388,7 @@ public class RuntimeSettings implements MeterBinder {
   private void special(Def d, String v) {
     if (d == Settings.SMS_HTTP_URL) {
       String lower = v.toLowerCase();
-      boolean local = lower.startsWith("http://localhost") || lower.startsWith("http://127.0.0.1");
+      boolean local = lower.matches("http://(localhost|127\\.0\\.0\\.1)(:\\d+)?(/.*)?"); // the whole host name, so localhost.example.com is refused
       if (!lower.startsWith("https://") && !local) throw bad(d, "must start with https://");
     } else if (d == Settings.SMS_HTTP_HEADERS) {
       JsonNode n = parse(d, v);
@@ -385,9 +400,9 @@ public class RuntimeSettings implements MeterBinder {
       }
     } else if (d == Settings.RAZORPAY_KEY_ID && !v.startsWith("rzp_")) {
       throw bad(d, "should start with rzp_");
-    } else if (d == Settings.PAYTM_BASE_URL || d == Settings.PAYTM_SETTLEMENT_BASE_URL) {
+    } else if (d == Settings.PAYTM_BASE_URL || d == Settings.PAYTM_SETTLEMENT_BASE_URL || d == Settings.WHATSAPP_API_BASE_URL) {
       String lower = v.toLowerCase();
-      boolean local = lower.startsWith("http://localhost") || lower.startsWith("http://127.0.0.1");
+      boolean local = lower.matches("http://(localhost|127\\.0\\.0\\.1)(:\\d+)?(/.*)?"); // the whole host name, so localhost.example.com is refused
       if (!lower.startsWith("https://") && !local) throw bad(d, "must start with https://");
     } else if (d == Settings.PAYTM_MERCHANT_KEY && v.length() != 16) {
       throw bad(d, "must be exactly 16 characters");
@@ -397,6 +412,12 @@ public class RuntimeSettings implements MeterBinder {
       throw bad(d, "must be 1 to 4 digits starting with 2 (the in-store range is 20 to 29)");
     } else if (d == Settings.BARCODE_VARIABLE_MEASURE_PREFIX && !v.matches("2\\d")) {
       throw bad(d, "must be two digits from 20 to 29");
+    } else if (d == Settings.WHATSAPP_PUBLIC_BASE_URL && !v.toLowerCase().startsWith("https://")) {
+      throw bad(d, "must start with https://");
+    } else if (d == Settings.WHATSAPP_PHONE_NUMBER_ID && !v.matches("\\d{6,30}")) {
+      throw bad(d, "is the long id from Meta's API setup page: digits only");
+    } else if (d == Settings.UPDATE_REPOSITORY && !v.matches("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")) {
+      throw bad(d, "must look like owner/name");
     } else if (d == Settings.CLIENT_IP_HEADER && !v.matches("[A-Za-z0-9-]+")) {
       throw bad(d, "must be a header name like CF-Connecting-IP");
     }

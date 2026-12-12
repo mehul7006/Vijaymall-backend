@@ -1,0 +1,4 @@
+- WhatsApp messages for orders: placed, confirmed, packed, out for delivery, delivered, cancelled, returned. Each can be switched on or off.
+- Receipts and labels print straight to the chosen printer (Windows program).
+- Master password for the payment, WhatsApp and update settings.
+- Update from inside the app.

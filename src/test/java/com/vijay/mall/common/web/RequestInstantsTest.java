@@ -31,7 +31,7 @@ class RequestInstantsTest {
   @Test
   void queryParametersUseTheSameReader() {
     DefaultFormattingConversionService conversion = new DefaultFormattingConversionService();
-    new WebConfig(new AppProps(null, null, null, null, null, null)).addFormatters(conversion);
+    new WebConfig(new AppProps(null, null, null, null, null, null), "").addFormatters(conversion);
     assertThat(conversion.convert("2026-11-09", Instant.class)).isEqualTo(Instant.parse("2026-11-08T18:30:00Z"));
     assertThat(conversion.convert("2026-11-09T10:00:00", Instant.class)).isEqualTo(Instant.parse("2026-11-09T04:30:00Z"));
     assertThat(conversion.convert("2026-11-09T10:00:00Z", Instant.class)).isEqualTo(Instant.parse("2026-11-09T10:00:00Z"));

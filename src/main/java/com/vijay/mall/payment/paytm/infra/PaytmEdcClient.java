@@ -68,8 +68,7 @@ public class PaytmEdcClient implements PaytmTerminalService {
   public PaytmReply requestSale(Sale s) {
     Map<String, Object> body = base(s.terminalId(), s.merchantTransactionId(), s.transactionDateTime());
     body.put("transactionAmount", Long.toString(s.amountPaise()));
-    body.put("merchantReferenceNo", clean(s.reference(), 50));
-    body.put("displayInfo", clean(s.reference(), 20));
+    body.put("merchantReferenceNo", clean(s.reference(), 32)); // the longest Paytm accepts
     Map<String, Object> ext = new LinkedHashMap<>();
     ext.put("autoAccept", Boolean.toString(cfg.autoAccept()));
     ext.put("paymentMode", cfg.paymentMode());

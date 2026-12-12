@@ -21,7 +21,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Sends the counter bill to the customer on WhatsApp. When the admin has switched the facility on ({@code whatsapp.billsEnabled}) and a bill has a
@@ -35,6 +34,8 @@ public class BillWhatsAppService {
   /** Tries before a message is given up. */
   static final int MAX_ATTEMPTS = 5;
   private static final List<Duration> WAITS = List.of(Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(15), Duration.ofHours(1));
+  /** Longer than 20 messages can take even when each one times out, so a message is not picked up twice while it is being sent. */
+  private static final Duration LEASE = Duration.ofMinutes(10);
   private static final SecureRandom RANDOM = new SecureRandom();
 
   /** What the till shows about a bill's message. {@code status} is NONE (never queued), PENDING, SENT or FAILED. */
@@ -46,24 +47,22 @@ public class BillWhatsAppService {
   private final PosService pos;
   private final ShopService shop;
   private final AuditService audit;
-  private final TransactionTemplate tx;
   private final Clock clock;
 
   /** Creates the service. */
   public BillWhatsAppService(BillMessageRepository repo, WhatsAppSender sender, RuntimeSettings settings, PosService pos, ShopService shop,
-                             AuditService audit, TransactionTemplate tx, Clock clock) {
+                             AuditService audit, Clock clock) {
     this.repo = repo;
     this.sender = sender;
     this.settings = settings;
     this.pos = pos;
     this.shop = shop;
     this.audit = audit;
-    this.tx = tx;
     this.clock = clock;
   }
 
-  /** Whether the admin has switched bill messages on. */
-  public boolean enabled() { return settings.getBool(Settings.WHATSAPP_BILLS_ENABLED); }
+  /** Whether the admin has switched bill messages on (their own switch and the one over all WhatsApp messages). */
+  public boolean enabled() { return settings.getBool(Settings.WHATSAPP_ENABLED) && settings.getBool(Settings.WHATSAPP_BILLS_ENABLED); }
 
   /**
    * Called after a new counter bill was saved. Queues the message when the facility is on and the bill has a customer mobile number. Never throws:
@@ -148,15 +147,20 @@ public class BillWhatsAppService {
   public void deliverDue() {
     if (!enabled()) return;
     try {
-      tx.executeWithoutResult(_ -> repo.claimDue(clock.instant(), 20).forEach(this::deliver));
+      claim(20, null).forEach(this::deliver);
     } catch (RuntimeException e) {
       log.warn("WhatsApp bill delivery round failed: {}", e.getClass().getSimpleName());
     }
   }
 
+  private List<Message> claim(int limit, UUID saleId) {
+    Instant now = clock.instant();
+    return repo.claimDue(now, now.plus(LEASE), limit, saleId);
+  }
+
   private void deliverNow(UUID saleId) {
     try {
-      tx.executeWithoutResult(_ -> repo.claimDue(clock.instant(), 20).stream().filter(m -> m.saleId().equals(saleId)).forEach(this::deliver));
+      claim(1, saleId).forEach(this::deliver);
     } catch (RuntimeException e) {
       log.warn("WhatsApp bill delivery failed for sale {}: {}", saleId, e.getClass().getSimpleName());
     }
@@ -166,9 +170,10 @@ public class BillWhatsAppService {
     Instant now = clock.instant();
     try {
       SaleRecord sale = pos.get(m.saleId());
-      String link = link(m.token());
-      if (link == null) {
-        repo.markFailed(m.id(), "Fill the public address of the shop server in Configuration > WhatsApp bills", null);
+      boolean withLink = settings.getBool(Settings.WHATSAPP_BILL_LINK);
+      String link = withLink ? link(m.token()) : null;
+      if (withLink && link == null) {
+        repo.markFailed(m.id(), "Fill the public address of the shop server in Configuration > WhatsApp connection, or switch the bill link off", null);
         return;
       }
       String id = sender.sendBill(m.mobile(), shop.get().shopName(), sale.invoiceNo(), amount(sale.totalPaise()), link);

@@ -4,7 +4,9 @@ import com.vijay.mall.common.tax.GstRates;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.vijay.mall.catalog.app.CatalogService;
@@ -111,5 +113,25 @@ class PosCatalogBarcodeChecksTest {
   @Test void barcodesOf_delegates() {
     when(repo.barcodesOf(rice)).thenReturn(List.of("A1B2"));
     assertThat(service.barcodesOf(rice)).containsExactly("A1B2");
+  }
+
+  @Test void save_aLooseItemWithoutAnItemCodeGetsTheNextFreeOne() {
+    when(repo.replaceBarcodes(any(), any(), any())).thenReturn(Optional.empty());
+    when(repo.nextFreePlu(101)).thenReturn(Optional.of("102"));
+    service.save(rice, SoldBy.WEIGHT, null, GstRates.of(5), "", List.of(), UUID.randomUUID());
+    verify(repo).save(argThat(p -> p.soldBy() == SoldBy.WEIGHT && "102".equals(p.plu())), any());
+  }
+
+  @Test void save_aLooseItemKeepsTheItemCodeItAlreadyHas() {
+    when(repo.replaceBarcodes(any(), any(), any())).thenReturn(Optional.empty());
+    when(repo.find(rice)).thenReturn(Optional.of(new ProductPos(rice, SoldBy.WEIGHT, "105", GstRates.of(5), "")));
+    service.save(rice, SoldBy.WEIGHT, "", GstRates.of(5), "", List.of(), UUID.randomUUID());
+    verify(repo).save(argThat(p -> "105".equals(p.plu())), any());
+  }
+
+  @Test void save_aLooseItemWhenNoItemCodeIsLeftAsksForOne() {
+    when(repo.nextFreePlu(101)).thenReturn(Optional.empty());
+    assertThatThrownBy(() -> service.save(rice, SoldBy.WEIGHT, null, GstRates.of(5), "", List.of(), UUID.randomUUID()))
+        .isInstanceOf(ApiException.class);
   }
 }

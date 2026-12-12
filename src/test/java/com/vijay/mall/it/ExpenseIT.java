@@ -108,7 +108,7 @@ class ExpenseIT extends IntegrationTestBase {
     String admin = adminToken();
     List<Map> groups = (List<Map>) get("/api/v1/admin/config", admin).getBody().get("groups");
     assertThat(groups).anySatisfy(g -> {
-      assertThat(g).containsEntry("label", "WhatsApp bills");
+      assertThat(g).containsEntry("label", "WhatsApp notifications");
       assertThat((List<Map>) g.get("items")).anySatisfy(i -> assertThat(i).containsEntry("key", "whatsapp.billsEnabled").containsEntry("value", "false"));
     });
     Map shop = get("/api/v1/pos/shop", token(CASHIER)).getBody();

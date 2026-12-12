@@ -22,23 +22,28 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Shared set-up for integration tests: one real PostgreSQL for the whole test run (needs Docker), the dev profile
+ * Shared set-up for integration tests: one real PostgreSQL for the whole test run (needs Docker, or IT_DB_URL), the dev profile
  * (fixed OTP 12345 and sample shop data) and a small HTTP helper that never throws on 4xx/5xx.
  */
 @ActiveProfiles("dev")
 @SpringBootTest(classes = MallApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public abstract class IntegrationTestBase {
-  static final PostgreSQLContainer PG = new PostgreSQLContainer("postgres:17-alpine");
+  /**
+   * On a PC without Docker: set IT_DB_URL to the JDBC address of an empty PostgreSQL database you started yourself (user postgres, no
+   * password). Give it a fresh database every time, because the tests leave their data behind.
+   */
+  private static final String OWN_DB = System.getenv("IT_DB_URL");
+  static final PostgreSQLContainer PG = OWN_DB == null ? new PostgreSQLContainer("postgres:17-alpine") : null;
 
   static {
-    PG.start(); // stopped by Testcontainers' Ryuk when the JVM exits
+    if (PG != null) PG.start(); // stopped by Testcontainers' Ryuk when the JVM exits
   }
 
   @DynamicPropertySource
   static void props(DynamicPropertyRegistry r) {
-    r.add("spring.datasource.url", PG::getJdbcUrl);
-    r.add("spring.datasource.username", PG::getUsername);
-    r.add("spring.datasource.password", PG::getPassword);
+    r.add("spring.datasource.url", () -> PG == null ? OWN_DB : PG.getJdbcUrl());
+    r.add("spring.datasource.username", () -> PG == null ? "postgres" : PG.getUsername());
+    r.add("spring.datasource.password", () -> PG == null ? "" : PG.getPassword());
     r.add("app.bank.require-account", () -> "false"); // older tests pay by bank without naming an account; BankLedgerIT switches the rule on
     r.add("app.rate-limit.otp-per-ip-hour", () -> 100000); // every test logs in from the same address
     r.add("app.rate-limit.api-per-minute", () -> 100000);

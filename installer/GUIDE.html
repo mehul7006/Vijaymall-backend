@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Vijay Super Mall setup guide</title>
+<meta name="claude:search" content="Setup guide and audit for shop software: step-by-step instructions to connect WhatsApp messages, a Paytm card machine and receipt and label printers, plus versions, updates and the master password. Has a status table, numbered steps, message templates to copy and a problem finder. Black and white page with one mint colour field.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c0c0c);--ink:light-dark(#111,#f2f2f2);--soft:light-dark(#555,#b5b5b5);--line:light-dark(#d9d9d9,#333);--mint:light-dark(#b8f5d0,#12352a);--mintink:light-dark(#0b2417,#b8f5d0);--code:light-dark(#f3f3f3,#1b1b1b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,6vw,52px);max-width:15ch}h2{font-size:clamp(28px,4vw,38px);margin-bottom:12px}h3{font-size:20px;margin:30px 0 8px}
+.w{max-width:1120px;margin:auto;padding:0 18px}
+header{background:var(--mint);color:var(--mintink);padding:44px 0 36px}
+header p{max-width:62ch;margin:16px 0 0}
+.path{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:30px}
+.path a{background:var(--bg);color:var(--ink);padding:18px;text-decoration:none;display:block}
+.path b{display:block;font:700 21px/1.15 "Space Grotesk",sans-serif;margin-bottom:6px}
+.path span{font-size:14.5px;color:var(--soft)}
+nav{background:var(--bg);border-bottom:1px solid var(--line);z-index:2}
+.scroll{overflow-x:auto}nav .scroll{display:flex;gap:22px}
+nav a{flex:none;color:var(--ink);text-decoration:none;font-weight:600;font-size:15px;padding:12px 0;min-height:44px}
+nav a:hover{text-decoration:underline}
+@media(min-width:900px){nav{position:sticky;top:0}}
+section{padding:46px 0 10px}
+section+section{border-top:1px solid var(--line)}
+p,li{max-width:72ch}ol,ul{padding-left:1.35em;margin:8px 0}li{margin:7px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0}
+th,td{text-align:left;vertical-align:top;padding:10px 14px 10px 0;border-bottom:1px solid var(--line)}
+th{font-size:14px;color:var(--soft);font-weight:600}td:first-child{font-weight:600}
+code{background:var(--code);padding:2px 5px;font-size:14.5px;overflow-wrap:anywhere}
+.tpl{background:var(--code);padding:14px 16px;margin:10px 0;max-width:760px}
+.tpl button{display:block;margin-top:10px;min-height:44px;padding:0 16px;background:var(--ink);color:var(--bg);border:0;font:600 15px Inter,sans-serif;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:3px solid #1f9d63;outline-offset:2px}
+.note{background:var(--mint);color:var(--mintink);padding:14px 16px;margin:16px 0;max-width:760px}
+a{color:inherit}footer{padding:30px 0 50px;color:var(--soft);font-size:14.5px}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{border:0;padding:2px 0}}
+</style></head><body>
+<header><div class="w">
+<h1>Connect WhatsApp, card machine and printers</h1>
+<p>Do the jobs in this order. Printers need nothing from outside, so they can work today. WhatsApp and Paytm both need an account and an approval first, so ask for those early.</p>
+<div class="path">
+<a href="#install"><b>Install 1.1.0</b><span>Run Setup on the main PC and choose the master password</span></a>
+<a href="#printers"><b>Printers</b><span>About 5 minutes on each PC</span></a>
+<a href="#whatsapp"><b>WhatsApp</b><span>About 1 hour, then wait for Meta to approve two messages</span></a>
+<a href="#card"><b>Card machine</b><span>Works by hand now. Automatic after Paytm gives you keys</span></a>
+</div></div></header>
+<nav><div class="w scroll"><a href="#audit">Audit</a><a href="#install">Install</a><a href="#hidden">7 taps</a><a href="#printers">Printers</a><a href="#whatsapp">WhatsApp</a><a href="#card">Card machine</a><a href="#updates">Updates</a><a href="#live">Before real use</a></div></nav>
+<main class="w">
+
+<section id="audit"><h2>What the audit found</h2>
+<p>All three were checked in the program code and against the makers' documents. None has been tried with a real WhatsApp account, a real Paytm machine or a real thermal printer yet, because there was none to test with.</p>
+<table class="stack"><thead><tr><th>Part</th><th>Problem found</th><th>Now</th></tr></thead><tbody>
+<tr><td>WhatsApp</td><td>The Test button never contacted WhatsApp, so it could say OK with wrong keys.</td><td>Fixed. It asks Meta for real and can send a test message.</td></tr>
+<tr><td>WhatsApp</td><td>It used Meta's version 21, which stops working on 21 January 2027.</td><td>Fixed. It uses version 27.</td></tr>
+<tr><td>WhatsApp</td><td>Two senders at the same moment could send one bill twice.</td><td>Fixed.</td></tr>
+<tr><td>WhatsApp</td><td>Only counter bills were sent, nothing for online orders.</td><td>Added: 8 order messages, each with its own switch.</td></tr>
+<tr><td>WhatsApp</td><td>"Sent" means WhatsApp accepted the message. It does not prove that the customer received it.</td><td>Not changed. Needs a public internet address for the server.</td></tr>
+<tr><td>Card machine</td><td>Two fields sent to Paytm did not follow its rules.</td><td>Fixed.</td></tr>
+<tr><td>Card machine</td><td>Paytm does not publish its live server address.</td><td>You must confirm it with Paytm.</td></tr>
+<tr><td>Printers</td><td>Every bill opened the Windows print window.</td><td>Fixed in the Windows program: bills go straight to the printer.</td></tr>
+<tr><td>Printers</td><td>Label commands could only be copied, not printed.</td><td>Added a button that sends them to the label printer.</td></tr>
+<tr><td>Phone app</td><td>The Android release could not use the internet at all (a permission was missing).</td><td>Fixed.</td></tr>
+</tbody></table></section>
+
+<section id="install"><h2>Install version 1.1.0</h2>
+<p>This first time must be done by hand, because the version you have now cannot update itself. Your products, bills and settings stay, and a database backup is made first.</p>
+<ol>
+<li>Close all open bills on every counter.</li>
+<li>On the <b>main PC</b>, run <code>VijaySuperMall-Setup-1.1.0.exe</code> from <code>E:\vijay mall\installer\output</code>.</li>
+<li>Windows may say "Windows protected your PC", because the file has no paid signature. Press <b>More info</b>, then <b>Run anyway</b>.</li>
+<li>Choose <b>main PC</b>. On the page <b>Master password</b>, type a password of 8 to 64 characters, twice. Write it down and keep it safe.</li>
+<li>Run the same file on each <b>extra PC</b> and choose extra PC. No master password is asked there.</li>
+<li>Open the shop, then <b>Settings › Version and updates</b>. Every line must show 1.1.0.</li>
+</ol></section>
+
+<section id="hidden"><h2>Open the hidden settings with 7 taps</h2>
+<p>WhatsApp, card machine, online payment, SMS, e-mail and update settings are hidden, even from an admin, until the master password is typed.</p>
+<ol>
+<li>Sign in as admin and open <b>Settings › Version and updates</b>.</li>
+<li>Tap the number next to <b>This app</b> 7 times, quickly.</li>
+<li>Type the master password. <b>Configuration</b> opens with all settings for 15 minutes.</li>
+</ol>
+<ul>
+<li>After 5 wrong tries you must wait before trying again.</li>
+<li>To change it: <b>Version and updates › Change master password</b>.</li>
+<li>Forgotten? Run Setup again on the main PC and type a new one. Nothing else changes.</li>
+</ul></section>
+
+<section id="printers"><h2>Printers</h2>
+<h3>Receipt printer</h3>
+<ol>
+<li>Connect the printer, switch it on and install its Windows driver from the maker.</li>
+<li>In Windows open <b>Settings › Bluetooth &amp; devices › Printers &amp; scanners</b>, choose the printer and press <b>Print test page</b>. If this fails, the problem is the cable or the driver, not the shop program.</li>
+<li>Open the <b>Vijay Super Mall</b> program on that PC. In Chrome or Edge the print window always opens.</li>
+<li>Go to <b>Settings › Printers</b> and choose the printer under <b>Printer for bills</b>.</li>
+<li>Choose the paper width, 58 mm or 80 mm.</li>
+<li>Press <b>Print a test receipt</b>. The line of numbers must be complete. If it is cut, choose the other width.</li>
+</ol>
+<p>Each PC remembers its own printer, so do this on every counter. Bills then print by themselves after payment while <b>Print the payment slip automatically</b> is on. You find that switch in <b>Settings › Configuration › Counter rules</b>.</p>
+<h3>Barcode label printer</h3>
+<ol>
+<li>Install its driver, and set the label size in the driver.</li>
+<li>In <b>Settings › Printers</b>, choose it under <b>Printer for barcode labels</b>.</li>
+<li>Open <b>Catalog and stock › Barcode labels</b> and choose the language your printer understands. TSC printers use TSPL and Zebra printers use ZPL. Check the printer's manual.</li>
+<li>Make one label first and press <b>Print on the label printer</b>.</li>
+</ol>
+<table class="stack"><thead><tr><th>What you see</th><th>What to do</th></tr></thead><tbody>
+<tr><td>The print window still opens</td><td>No printer is chosen on this PC, the printer was renamed in Windows, or you are in a browser.</td></tr>
+<tr><td>Printer "not found"</td><td>It was removed or renamed in Windows. Choose it again.</td></tr>
+<tr><td>Label printer prints letters and code</td><td>Wrong language. Choose TSPL, ZPL or ESC/POS to match the printer.</td></tr>
+<tr><td>Nothing prints, no error</td><td>Open the print queue in Windows. The printer is paused, offline or out of paper.</td></tr>
+</tbody></table>
+<p>The phone app cannot print.</p></section>
+
+<section id="whatsapp"><h2>WhatsApp</h2>
+<p>You need a phone number that is not used in the normal WhatsApp app, and a Meta Business account. Meta charges for messages, so check its current price for India.</p>
+<h3>Get the keys from Meta</h3>
+<ol>
+<li>Open <a href="https://developers.facebook.com">developers.facebook.com</a>, press <b>My Apps › Create app</b> and choose the WhatsApp use case. Connect it to your business.</li>
+<li>In the app open <b>WhatsApp › API Setup</b> and add your phone number. Copy the <b>Phone number ID</b>. It is a long number, not the phone number itself.</li>
+<li>Open <b>Business settings › Users › System users</b> and add a system user with the Admin role. Give it your app and your WhatsApp account.</li>
+<li>Press <b>Generate token</b>, choose "Never" for expiry, and tick <code>whatsapp_business_messaging</code> and <code>whatsapp_business_management</code>. Copy the token now, because Meta shows it once. The token on the API Setup page stops after a day, so do not use that one.</li>
+<li>Add a payment method in WhatsApp Manager.</li>
+</ol>
+<h3>Ask for the two messages</h3>
+<p>In <b>WhatsApp Manager › Message templates</b> create both. Category <b>Utility</b>, language <b>English</b>, and number variables. The order of the numbers must stay as below.</p>
+<div class="tpl"><b>Bill, for example named shop_bill</b><p id="t1">Thank you for shopping at {{1}}. Your bill {{2}} is for {{3}}. We hope to see you again soon.</p><button data-c="t1">Copy</button></div>
+<div class="tpl"><b>Orders, for example named shop_order</b><p id="t2">Hello from {{1}}. Your order {{2}} {{3}}. Order total: {{4}}. Thank you for shopping with us.</p><button data-c="t2">Copy</button></div>
+<p>Examples for Meta: {{1}} Vijay Super Mall, {{2}} INV-101, {{3}} Rs 250.00 for the bill; {{3}} is packed and ready to dispatch, {{4}} Rs 250.00 for the order.</p>
+<div class="note">This bill message has no link, which is right while your server works only inside the shop. With a public https address you can add {{4}}, a link to the full bill. Then also switch on "Bill message has a link" and fill in the public address.</div>
+<h3>Enter them in the shop</h3>
+<ol>
+<li>Open the hidden settings and then the group <b>WhatsApp connection</b>.</li>
+<li>Fill in the phone number id, the access token, both template names and the language code. Use <code>en</code> for English or <code>gu</code> for Gujarati, exactly as approved.</li>
+<li>Switch <b>Bill message has a link</b> off if you used the bill text above. Save.</li>
+<li>Go to <b>Settings › WhatsApp messages</b> and press <b>Test the connection</b>. Then type your own mobile number and press <b>Send a test message</b>.</li>
+<li>Switch on the messages you want.</li>
+</ol>
+<h3>Which messages you can switch</h3>
+<p><b>All WhatsApp messages</b> stops everything at once. Below it, each message has its own switch, and all of them start <b>off</b>.</p>
+<table class="stack"><thead><tr><th>Switch</th><th>When it is sent</th></tr></thead><tbody>
+<tr><td>Bill made at the counter</td><td>A counter bill has a customer mobile number</td></tr>
+<tr><td>Order placed</td><td>The order reaches the shop. If paid online, after the money arrives</td></tr>
+<tr><td>Order confirmed</td><td>Staff accept the order</td></tr>
+<tr><td>Packed, ready to dispatch</td><td>The order is marked packed</td></tr>
+<tr><td>Ready for pickup</td><td>The customer can come and collect</td></tr>
+<tr><td>Out for delivery</td><td>The order leaves the shop</td></tr>
+<tr><td>Delivered or picked up</td><td>The order is handed over</td></tr>
+<tr><td>Cancelled or rejected</td><td>The order is cancelled, with the shop's reason</td></tr>
+<tr><td>Return accepted</td><td>Staff accept returned items</td></tr>
+</tbody></table>
+<p>Failed messages are listed on the same page with the reason and a <b>Resend</b> button. Ask customers for permission before you message them. WhatsApp requires it, and complaints can block your number.</p></section>
+
+<section id="card"><h2>Card machine</h2>
+<h3>Any machine, by hand</h3>
+<p>This works today with every brand. The cashier types the amount on the machine, the customer pays, and the cashier enters the approval number in the till.</p>
+<ol>
+<li>Open <b>Purchasing and money › Bank and settlements</b> and add the machine as an account.</li>
+<li>On the till choose <b>Card</b>, take the money on the machine and type the approval code from its slip.</li>
+</ol>
+<h3>Paytm machine, automatic</h3>
+<p>The till sends the amount to the machine, and the answer comes back by itself. The main PC needs internet.</p>
+<ol>
+<li>Ask Paytm business support to enable <b>wireless (cloud) EDC integration</b> for your account. Ask for: merchant id (MID), the 16-character merchant key, the channel id, the test server, and the <b>exact live server address</b>.</li>
+<li>Open the hidden settings and then the group <b>Paytm card machine</b>. Fill in the MID, merchant key and channel id. Leave the environment on <code>STAGING</code>, which uses no real money. Switch on <b>Use the Paytm card machine</b> and save.</li>
+<li>Go to <b>Purchasing and money › Bank and settlements › Paytm machines</b> and add the machine with the 8-character terminal id printed on it.</li>
+<li>Press <b>Test</b>. It moves no money.</li>
+<li>Make a test bill on the till. Try one payment that works, one that the customer cancels and one where nobody pays.</li>
+<li>When all three are right, enter the live keys, put Paytm's live address in <b>Paytm address</b> and choose <code>PRODUCTION</code>. Make one real bill of Rs 1 and void it the same day.</li>
+</ol>
+<table class="stack"><thead><tr><th>Test says</th><th>What to do</th></tr></thead><tbody>
+<tr><td>Wrong merchant id, key or channel</td><td>Type them again. Test keys do not work on the live server, or live keys on the test server.</td></tr>
+<tr><td>Machine not active or not online</td><td>Switch the machine on and check its SIM or Wi-Fi. Then ask Paytm whether the terminal is activated.</td></tr>
+<tr><td>Paytm cannot be reached</td><td>Check the internet on the main PC and the Paytm address.</td></tr>
+<tr><td>Cancel does not work from the till</td><td>This is a Paytm rule. Press Cancel on the machine itself.</td></tr>
+</tbody></table>
+<p>If the answer is lost, the till keeps checking. Do not take the money a second time until it shows a result.</p></section>
+
+<section id="updates"><h2>Versions and updates</h2>
+<p>The Windows program, server, web app and Android app all take their number from one file, <code>E:\vijay mall\installer\VERSION</code>.</p>
+<h3>Once: prepare GitHub</h3>
+<ol>
+<li>On GitHub make a new <b>public</b> repository only for downloads, for example <code>vijay-releases</code>. Never put the source code in it.</li>
+<li>In the shop open the hidden settings › <b>App updates</b> and type <code>your-name/vijay-releases</code>.</li>
+<li>Copy the folder <code>%USERPROFILE%\.vijay-mall</code> to a USB drive and lock it away. It holds the key that signs updates. Without it no shop PC will accept an update. Anyone who has it can make one, so never send or upload it.</li>
+</ol>
+<h3>For each new version</h3>
+<ol>
+<li>Raise the number in <code>VERSION</code>, for example 1.1.0 to 1.2.0, and write what changed in <code>RELEASE_NOTES.txt</code>.</li>
+<li>Run <code>installer\build-installer.bat</code>.</li>
+<li>On GitHub make a release with the tag <code>v1.2.0</code>. The letter v and the number must match exactly.</li>
+<li>Attach <code>VijaySuperMall-Setup-1.2.0.exe</code> and <code>update.json</code> from <code>installer\output</code>. Attach the phone app too if you made one. Publish.</li>
+</ol>
+<h3>In the shop</h3>
+<p>The server looks every 6 hours and shows the admin a bar at the top. The admin presses <b>Update now</b>. The database is backed up, and the server is away for about 3 to 10 minutes. Do it when the shop is closed. Then:</p>
+<ul>
+<li>Open web pages show a <b>Reload</b> bar and never reload by themselves.</li>
+<li>Extra PCs offer the new Windows program at their next start. Windows asks for permission.</li>
+<li>Phones must install the new app file by hand from the download page.</li>
+</ul>
+<h3>Phone app file</h3>
+<p>The phone app needs to know your server address when it is built. In PowerShell:</p>
+<p><code>$env:VSM_API_BASE="https://your-server-address"; E:\vijay` mall\installer\build-installer.ps1 -Apk</code></p>
+<p>An address inside the shop, such as <code>http://192.168.1.10:8765</code>, works only on the shop Wi-Fi.</p></section>
+
+<section id="live"><h2>Before real customers use it</h2>
+<ul>
+<li><b>Change the sign-in.</b> The installed server still runs in test mode, where one fixed code signs in everybody, also the admin. Keep it inside the shop network until real login codes by e-mail or SMS are set up.</li>
+<li><b>Try the first update on a quiet day.</b> Checking, downloading and refusing a changed file were tested. The full update on an installed shop PC was not.</li>
+<li><b>Keep a backup outside the PC.</b> Copy <code>C:\ProgramData\VijaySuperMall\backups</code> to a USB drive every week.</li>
+<li><b>An update cannot be undone with one click.</b> Going back means restoring the backup made before it.</li>
+</ul></section>
+</main>
+<footer><div class="w">Version 1.1.0, 12 December 2026</div></footer>
+<script>{
+document.querySelectorAll('[data-c]').forEach(b=>b.addEventListener('click',async()=>{
+ const t=document.getElementById(b.dataset.c);
+ try{await navigator.clipboard.writeText(t.textContent);b.textContent='Copied'}
+ catch{getSelection().selectAllChildren(t);b.textContent='Selected, press Ctrl+C'}
+ setTimeout(()=>b.textContent='Copy',2500)}));
+}</script></body></html>
