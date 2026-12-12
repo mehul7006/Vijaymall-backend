@@ -214,6 +214,9 @@ public class PosCatalogService {
    * from the GST master when it matches the name well enough (see {@link GstService#defaultsFor}); when nothing is found the defaults
    * 0 and an empty HSN apply. The master is never used to overwrite a stored row. The rate must be one of {@link GstRates#ALLOWED}.
    */
+  /** First item code given automatically to a weighed item that was saved without one. */
+  static final int FIRST_AUTO_PLU = 101;
+
   @Transactional
   public PosAttributes save(UUID productId, SoldBy soldBy, String plu, BigDecimal gstPercentIn, String hsn, List<String> barcodes,
                             UUID actor) {
@@ -235,6 +238,12 @@ public class PosCatalogService {
     }
     boolean filled = master != null && (source.equals("MASTER") || hsnBlank);
     String code = plu == null || plu.isBlank() ? null : plu.trim();
+    if (soldBy == SoldBy.WEIGHT && code == null) {
+      // A loose item (sold by weight) needs a scale item code; none typed: keep the one it has, else take the next free one
+      // (Loose Sugar is 101), so "sold by weight" alone is enough to make the counter ask for the weight.
+      code = stored.plu() != null && !stored.plu().isBlank() ? stored.plu()
+          : repo.nextFreePlu(FIRST_AUTO_PLU).orElseThrow(() -> ApiException.validation("plu", "no free item code left: type one"));
+    }
     boolean digits = code != null && code.matches("\\d{1,6}");
     if (soldBy == SoldBy.WEIGHT && (code == null || !digits)) {
       throw ApiException.validation("plu", "weighed items need a numeric item code (PLU)");

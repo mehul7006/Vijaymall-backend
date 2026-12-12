@@ -40,6 +40,16 @@ public class PosCatalogRepository {
   /** The product that owns this scale item code (PLU, without leading zeros), if any. */
   public Optional<ProductPos> findByPlu(String plu) { return pos.findByPlu(plu).map(PosCatalogRepository::toDomain); }
 
+  /**
+   * The next free scale item code for a weighed item: one more than the highest numeric code in use, never below {@code first}.
+   * Empty when the 5 digits a scale label holds are used up.
+   */
+  public Optional<String> nextFreePlu(int first) {
+    long max = pos.allPlus().stream().filter(c -> c.matches("\\d{1,6}")).mapToLong(Long::parseLong).max().orElse(first - 1L);
+    long next = Math.max(first, max + 1);
+    return next <= 99_999 ? Optional.of(Long.toString(next)) : Optional.empty();
+  }
+
   /** Counter attributes for many products; products never configured get the defaults (by piece, 0% GST). */
   public Map<UUID, ProductPos> forProducts(Collection<UUID> ids) {
     if (ids.isEmpty()) return Map.of();
