@@ -1,10 +1,14 @@
 // Prints straight to a Windows printer, without the print dialog: receipts as text (through the printer's own driver, so any printer works and
-// Gujarati is drawn correctly) and label files as raw printer commands (TSPL, ZPL, ESC/POS).
+// Gujarati is drawn correctly), the bill with its logo and lines, and label files as raw printer commands (TSPL, ZPL, ESC/POS).
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Printing;
+using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace VijaySuperMall
@@ -81,7 +85,7 @@ namespace VijaySuperMall
         {
           float bottom = e.PageSettings.PrintableArea.Height;
           float y = 0;
-          using (Font f = new Font("Consolas", size))
+          using (Font f = new Font("Consolas", size, FontStyle.Bold)) // bold: thin letters come out pale on receipt paper
           {
             while (next < lines.Length && (y == 0 || y + lineHeight <= bottom))
             {
@@ -92,6 +96,152 @@ namespace VijaySuperMall
           e.HasMorePages = next < lines.Length;
         };
         doc.Print();
+      }
+    }
+
+    // ---- the bill: texts, lines and the logo at places (in mm) that the page worked out ----
+    static float Num(IDictionary<string, object> o, string key)
+    {
+      object v;
+      return o.TryGetValue(key, out v) && v != null ? Convert.ToSingle(v, CultureInfo.InvariantCulture) : 0f;
+    }
+
+    static string Str(IDictionary<string, object> o, string key)
+    {
+      object v;
+      return o.TryGetValue(key, out v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : "";
+    }
+
+    // "bill" has widthMm, heightMm, ops, breaks and ink (how much thicker, in mm, every letter and line is drawn: darker paper)
+    // (see bill_doc.dart of the app); "logo" is a PNG file, or null.
+    public static void PrintBill(string printer, IDictionary<string, object> bill, byte[] logo, string title, string toFile)
+    {
+      float width = Num(bill, "widthMm"), height = Num(bill, "heightMm");
+      object[] ops = Items(bill, "ops");
+      float ink = Math.Max(0f, Math.Min(0.4f, Num(bill, "ink")));
+      if (ops.Length == 0 || width <= 0 || height <= 0) throw new ArgumentException("Nothing to print.");
+      List<float> breaks = new List<float>();
+      foreach (object b in Items(bill, "breaks")) breaks.Add(Convert.ToSingle(b, CultureInfo.InvariantCulture));
+      using (PrintDocument doc = new PrintDocument())
+      using (MemoryStream png = new MemoryStream(logo ?? new byte[0]))
+      using (Image picture = logo == null || logo.Length == 0 ? null : Image.FromStream(png))
+      {
+        doc.PrinterSettings.PrinterName = Check(printer);
+        doc.DocumentName = string.IsNullOrEmpty(title) ? "Bill" : title;
+        doc.PrintController = new StandardPrintController();
+        doc.OriginAtMargins = false;
+        if (toFile != null) { doc.PrinterSettings.PrintToFile = true; doc.PrinterSettings.PrintFileName = toFile; }
+        PageSettings page = doc.DefaultPageSettings;
+        page.Landscape = false;
+        // a little smaller when the printer reaches less of the paper than usual
+        float reach = page.PrintableArea.Width * 0.254f;
+        float scale = reach > 0 && reach < width ? reach / width : 1f;
+        if (page.PaperSize.Width > 0 && page.PaperSize.Width <= RollWidth)
+        {
+          float unprintable = Math.Max(0, page.PaperSize.Height - page.PrintableArea.Height);
+          int length = (int)Math.Ceiling(height * scale / 0.254f + unprintable + 12);
+          page.PaperSize = new PaperSize("Bill", page.PaperSize.Width, Math.Max(length, 200));
+        }
+
+        float done = 0;
+        doc.PrintPage += delegate(object o, PrintPageEventArgs e)
+        {
+          float room = e.PageSettings.PrintableArea.Height * 0.254f / scale;
+          float to = height;
+          if (height - done > room)
+          {
+            to = done + room;
+            foreach (float b in breaks) if (b > done + 1 && b <= done + room) to = b;
+          }
+          Graphics g = e.Graphics;
+          g.PageUnit = GraphicsUnit.Millimeter;
+          g.ScaleTransform(scale, scale);
+          g.SetClip(new RectangleF(0, 0, width, to - done));
+          g.TranslateTransform(0, -done);
+          foreach (object op in ops) Draw(g, (IDictionary<string, object>)op, picture, scale, ink);
+          done = to;
+          e.HasMorePages = done < height - 0.5f;
+        };
+        doc.Print();
+      }
+    }
+
+    static object[] Items(IDictionary<string, object> o, string key)
+    {
+      object v;
+      if (!o.TryGetValue(key, out v) || v == null) return new object[0];
+      System.Collections.ArrayList list = v as System.Collections.ArrayList;
+      return list != null ? list.ToArray() : (object[])v;
+    }
+
+    static void Draw(Graphics g, IDictionary<string, object> o, Image logo, float scale, float ink)
+    {
+      float x = Num(o, "x"), y = Num(o, "y");
+      switch (Str(o, "t"))
+      {
+        case "line":
+          using (Pen p = new Pen(Color.Black, Num(o, "w") + ink / 2))
+          {
+            if (Str(o, "d") == "True") { p.DashStyle = DashStyle.Custom; p.DashPattern = new float[] { 4f, 2.4f }; }
+            g.DrawLine(p, x, y, Num(o, "x2"), Num(o, "y2"));
+          }
+          break;
+        case "logo":
+          if (logo != null) DrawLogo(g, logo, new RectangleF(x, y, Num(o, "w"), Num(o, "h")), scale);
+          break;
+        case "text":
+          bool bold = Str(o, "b") == "True";
+          FontStyle style = bold ? FontStyle.Bold : FontStyle.Regular;
+          float size = Num(o, "s") * 25.4f / 72f;
+          // drawn as filled shapes with a thicker edge, not as printer text: solid black on every driver
+          using (FontFamily family = Family())
+          using (GraphicsPath path = new GraphicsPath())
+          using (Pen edge = new Pen(Color.Black, ink))
+          using (StringFormat format = new StringFormat(StringFormat.GenericTypographic))
+          {
+            format.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.NoClip;
+            string a = Str(o, "a");
+            format.Alignment = a == "c" ? StringAlignment.Center : a == "r" ? StringAlignment.Far : StringAlignment.Near;
+            float ascent = size * family.GetCellAscent(style) / family.GetEmHeight(style);
+            path.AddString(Str(o, "v"), family, (int)style, size, new PointF(x, y - ascent), format);
+            edge.LineJoin = LineJoin.Round;
+            g.FillPath(Brushes.Black, path);
+            if (ink > 0) g.DrawPath(edge, path);
+          }
+          break;
+      }
+    }
+
+    static FontFamily Family()
+    {
+      try { return new FontFamily("Cambria"); }
+      catch (ArgumentException) { return new FontFamily(System.Drawing.Text.GenericFontFamilies.Serif); }
+    }
+
+    // Pure black and white dots of exactly the printer's size: a receipt printer turns grey edges into a rough pattern.
+    static void DrawLogo(Graphics g, Image logo, RectangleF at, float scale)
+    {
+      int w = Math.Max(1, (int)Math.Round(at.Width * scale / 25.4f * g.DpiX)), h = Math.Max(1, (int)Math.Round(at.Height * scale / 25.4f * g.DpiY));
+      if (w > logo.Width * 2) { w = logo.Width * 2; h = logo.Height * 2; }
+      using (Bitmap dots = new Bitmap(w, h, PixelFormat.Format24bppRgb))
+      {
+        using (Graphics b = Graphics.FromImage(dots))
+        {
+          b.Clear(Color.White);
+          b.InterpolationMode = InterpolationMode.HighQualityBicubic;
+          b.PixelOffsetMode = PixelOffsetMode.HighQuality;
+          b.DrawImage(logo, 0, 0, w, h);
+        }
+        using (Bitmap black = dots.Clone(new Rectangle(0, 0, w, h), PixelFormat.Format24bppRgb))
+        using (ImageAttributes cut = new ImageAttributes())
+        {
+          cut.SetThreshold(0.5f);
+          using (Graphics b = Graphics.FromImage(black)) b.DrawImage(dots, new Rectangle(0, 0, w, h), 0, 0, w, h, GraphicsUnit.Pixel, cut);
+          InterpolationMode was = g.InterpolationMode;
+          g.InterpolationMode = InterpolationMode.NearestNeighbor;
+          g.DrawImage(black, at);
+          g.InterpolationMode = was;
+        }
       }
     }
 

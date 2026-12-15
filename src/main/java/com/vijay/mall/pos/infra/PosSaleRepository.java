@@ -97,6 +97,7 @@ public class PosSaleRepository {
       r.returnedQty = 0;
       r.couponSharePaise = i.couponSharePaise();
       r.costPaise = i.costPaise();
+      r.mrpPaise = i.mrpPaise();
       items.save(r);
     });
     s.payments().forEach(p -> {
@@ -226,7 +227,7 @@ public class PosSaleRepository {
 
   private static SaleItemRecord toItem(PosSaleItemEntity i) {
     return new SaleItemRecord(i.id, i.productId, i.name, SoldBy.valueOf(i.soldBy), i.qty, i.unitPricePaise, i.linePaise,
-        i.discountPaise, i.netPaise, GstRates.normalize(i.gstPercent), i.hsn, i.taxablePaise, i.cgstPaise, i.sgstPaise, i.returnedQty, i.couponSharePaise, i.costPaise);
+        i.discountPaise, i.netPaise, GstRates.normalize(i.gstPercent), i.hsn, i.taxablePaise, i.cgstPaise, i.sgstPaise, i.returnedQty, i.couponSharePaise, i.costPaise, i.mrpPaise);
   }
 
   /** The credit note created with this idempotency key, if any. */

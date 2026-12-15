@@ -59,6 +59,8 @@ namespace VijaySuperMall
       Size = new Size(1280, 800);
       MinimumSize = new Size(900, 600);
       WindowState = FormWindowState.Maximized;
+      // the barcode scanner types into the page: the page must have the keyboard whenever this window is in front
+      Activated += delegate { if (appShown && web != null && !cover.Visible) web.Focus(); };
       BackColor = Color.White;
 
       web = new WebView2();
@@ -211,7 +213,7 @@ namespace VijaySuperMall
       web.CoreWebView2.DocumentTitleChanged += delegate { Text = "Vijay Super Mall"; };
       web.CoreWebView2.NavigationCompleted += delegate(object o, CoreWebView2NavigationCompletedEventArgs a)
       {
-        if (a.IsSuccess) { appShown = true; cover.Visible = false; OfferUpdate(); }
+        if (a.IsSuccess) { appShown = true; cover.Visible = false; web.Focus(); OfferUpdate(); }
         else if (!appShown || a.WebErrorStatus == CoreWebView2WebErrorStatus.CannotConnect || a.WebErrorStatus == CoreWebView2WebErrorStatus.HostNameNotResolved
                  || a.WebErrorStatus == CoreWebView2WebErrorStatus.ConnectionAborted || a.WebErrorStatus == CoreWebView2WebErrorStatus.Timeout)
         {
@@ -267,6 +269,9 @@ namespace VijaySuperMall
           case "printText":
             int columns = Convert.ToInt32(m["columns"]);
             await Task.Run(() => Printing.PrintText(text("printer"), text("text"), columns, text("title"), null));
+            break;
+          case "printBill":
+            await Task.Run(() => Printing.PrintBill(text("printer"), (Dictionary<string, object>)m["bill"], Convert.FromBase64String(text("logo")), text("title"), null));
             break;
           case "printRaw":
             await Task.Run(() => Printing.PrintRaw(text("printer"), Convert.FromBase64String(text("data")), text("title")));

@@ -24,6 +24,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -64,10 +65,11 @@ public class UpdateService {
    * @param percent how much of the installer has arrived, while DOWNLOADING
    * @param lastResult how the last update ended, in plain words, or null
    * @param releasePage the web page of the newest release, to get the phone app or the installer by hand; null while no repository is set
+   * @param nightly whether a new version is installed by itself every night at 3 AM
    */
   @Schema(name = "UpdateStatus")
   public record Status(String current, Instant builtAt, String latest, boolean available, String notes, long size, Instant checkedAt, State state, int percent,
-                       String error, boolean canInstall, boolean configured, String lastResult, String releasePage) {}
+                       String error, boolean canInstall, boolean configured, String lastResult, String releasePage, boolean nightly) {}
 
   private record Found(UpdateManifest manifest, String json) {}
 
@@ -123,7 +125,7 @@ public class UpdateService {
     }
     return new Status(version.version(), version.builtAt(), m == null ? null : m.version(), newer(m), m == null ? "" : m.notes(), m == null ? 0 : m.size(), checkedAt,
         state, percent, error, canInstall(), !repository().isEmpty(), last,
-        repository().isEmpty() ? null : host + "/" + repository() + "/releases/latest");
+        repository().isEmpty() ? null : host + "/" + repository() + "/releases/latest", settings.getBool(Settings.UPDATE_NIGHTLY));
   }
 
   private boolean newer(UpdateManifest m) { return m != null && AppVersion.compare(m.version(), version.version()) > 0; }
@@ -133,6 +135,29 @@ public class UpdateService {
   public void autoCheck() {
     if (repository().isEmpty() || !settings.getBool(Settings.UPDATE_AUTO_CHECK)) return;
     check();
+  }
+
+  /**
+   * Every night at 03:00 shop time, when the admin switched it on: looks for a new version and installs it without asking. Nothing happens
+   * when there is none, when this server cannot install, or when an update is already running.
+   */
+  @Scheduled(cron = "0 0 3 * * *", zone = "Asia/Kolkata")
+  public void nightlyInstall() {
+    if (repository().isEmpty() || !settings.getBool(Settings.UPDATE_NIGHTLY) || !canInstall()) return;
+    Status s = check();
+    if (!s.available() || s.state() == State.DOWNLOADING || s.state() == State.INSTALLING) return;
+    try {
+      log.info("Nightly update: installing {}", s.latest());
+      install(null);
+    } catch (ApiException e) {
+      log.info("Nightly update skipped: {}", e.getMessage());
+    }
+  }
+
+  /** Switches the nightly install on or off. */
+  public Status setNightly(boolean on, UUID actor) {
+    settings.save(List.of(new RuntimeSettings.Change(Settings.UPDATE_NIGHTLY.key(), Boolean.toString(on))), actor);
+    return status();
   }
 
   /** Asks GitHub for the newest release now. A problem ends up in {@code error}; it never throws. */
@@ -198,7 +223,7 @@ public class UpdateService {
       percent = 0;
       error = null;
     }
-    audit.log(actor, "APP_UPDATE", "app_version", null, version.version() + " -> " + f.manifest().version());
+    audit.log(actor, "APP_UPDATE", "app_version", null, version.version() + " -> " + f.manifest().version() + (actor == null ? " (nightly)" : ""));
     Thread.ofVirtual().name("app-update").start(() -> run(repo, f));
     return status();
   }

@@ -209,6 +209,14 @@ if (-not (Test-Path (Join-Path $PgData "PG_VERSION"))) {
 }
 Lock-Folder $PgData $NetSvc
 
+# an uninstall just before this can leave the old service half removed while some program still has it open
+for ($i = 0; $i -lt 30; $i++) {
+  if ((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$DbSvc" -ErrorAction SilentlyContinue).DeleteFlag -ne 1) { break }
+  if ($i -eq 0) { Log "Waiting for Windows to finish removing the old database service..." }
+  Start-Sleep -Seconds 1
+}
+if ($i -ge 30) { Fail "Windows has not finished removing the old database service. Restart the PC, then run this installer again." }
+
 # registered once; an upgrade keeps the service (deleting and re-creating a service at once can fail: "marked for deletion")
 if (-not (Get-Service -Name $DbSvc -ErrorAction SilentlyContinue)) {
   $code = Run (Join-Path $Pg "pg_ctl.exe") @("register", "-N", $DbSvc, "-U", "NT AUTHORITY\NetworkService", "-D", $PgData, "-S", "auto", "-w")

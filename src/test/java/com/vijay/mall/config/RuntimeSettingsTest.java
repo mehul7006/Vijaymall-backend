@@ -209,6 +209,20 @@ class RuntimeSettingsTest {
   }
 
   @Test
+  void shortcutKeysAreCheckedBeforeTheyAreSaved() {
+    SettingsFixture f = new SettingsFixture();
+    Def d = Settings.POS_SHORTCUTS;
+    for (String ok : List.of("{}", "{\"pos.cash\":\"F1\",\"pos.hold\":\"Ctrl+H\",\"page.orders\":\"Alt+Shift+2\"}",
+        "{\"pos.cash\":\"\",\"pos.upi\":\"\"}", "{\"pos.plus\":\"Alt+Up\",\"pos.card\":\"Shift+F12\"}")) {
+      assertThat(f.settings.validate(d, ok)).isEqualTo(ok);
+    }
+    for (String bad : List.of("F1", "[]", "{\"pos.cash\":1}", "{\"pos.cash\":\"A\"}", "{\"pos.cash\":\"F13\"}", "{\"pos.cash\":\"Ctrl+Alt+A\"}",
+        "{\"<b>\":\"F1\"}", "{\"pos.cash\":\"F1\",\"pos.upi\":\"F1\"}")) {
+      assertThatThrownBy(() -> f.settings.validate(d, bad)).as(bad).isInstanceOf(ApiException.class);
+    }
+  }
+
+  @Test
   void barcodeAndLabelSettingsAreValidated() {
     assertThat(s.validate(BARCODE_STORE_PREFIX, " 2345 ")).isEqualTo("2345");
     assertThat(s.validate(BARCODE_STORE_PREFIX, "2")).isEqualTo("2");

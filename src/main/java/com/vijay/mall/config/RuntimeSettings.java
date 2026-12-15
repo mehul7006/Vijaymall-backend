@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
@@ -418,8 +419,27 @@ public class RuntimeSettings implements MeterBinder {
       throw bad(d, "is the long id from Meta's API setup page: digits only");
     } else if (d == Settings.UPDATE_REPOSITORY && !v.matches("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")) {
       throw bad(d, "must look like owner/name");
+    } else if (d == Settings.POS_SHORTCUTS) {
+      shortcuts(d, parse(d, v));
     } else if (d == Settings.CLIENT_IP_HEADER && !v.matches("[A-Za-z0-9-]+")) {
       throw bad(d, "must be a header name like CF-Connecting-IP");
+    }
+  }
+
+  private static final Pattern SHORTCUT =
+      Pattern.compile("(Shift\\+)?F([1-9]|1[0-2])|(Ctrl|Alt)\\+(Shift\\+)?(F([1-9]|1[0-2])|[A-Z0-9]|Up|Down|Delete)");
+
+  /** Checks the shortcut keys: known key names only, and no key used for two actions. */
+  private static void shortcuts(Def d, JsonNode n) {
+    if (!n.isObject()) throw bad(d, "must be a JSON object like {\"pos.cash\":\"F1\"}");
+    Set<String> used = new HashSet<>();
+    for (Map.Entry<String, JsonNode> e : n.properties()) {
+      if (!e.getKey().matches("(pos|page)\\.[A-Za-z]{1,30}")) throw bad(d, "names an action that does not exist");
+      if (!e.getValue().isString()) throw bad(d, "must give each action a key as text");
+      String key = e.getValue().asString();
+      if (key.isEmpty()) continue;
+      if (!SHORTCUT.matcher(key).matches()) throw bad(d, "has a key that cannot be used: choose F1 to F12, or Ctrl or Alt with a letter or number");
+      if (!used.add(key)) throw bad(d, "use " + key + " for two actions");
     }
   }
 

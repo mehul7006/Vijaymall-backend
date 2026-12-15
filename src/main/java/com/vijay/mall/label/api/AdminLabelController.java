@@ -32,10 +32,10 @@ public class AdminLabelController {
 
   /**
    * Print request. {@code startPosition} (sheet templates only) is the first cell to use on the first page. The dates and batch
-   * number are printed when the template has those fields.
+   * number are printed when the template has those fields. The offsets move a TSPL or ZPL print on the roll (millimetres, at most 10).
    */
   public record PrintBody(@NotNull UUID templateId, @NotEmpty @Valid List<ItemBody> items, @NotNull LabelService.Mode mode, Integer startPosition,
-                          LocalDate packedOn, LocalDate bestBefore, @Size(max = 40) String batchNo) {}
+                          LocalDate packedOn, LocalDate bestBefore, @Size(max = 40) String batchNo, Double offsetXMm, Double offsetYMm) {}
 
   private final LabelService labels;
 
@@ -53,7 +53,7 @@ public class AdminLabelController {
   public ResponseEntity<?> print(@Valid @RequestBody PrintBody b) {
     List<LabelService.Item> items = b.items().stream().map(i -> new LabelService.Item(i.variantId(), i.copies())).toList();
     LabelService.Printed out = labels.print(new LabelService.Request(b.templateId(), items, b.mode(), b.startPosition(), b.packedOn(), b.bestBefore(),
-        b.batchNo()), CurrentUser.id());
+        b.batchNo(), b.offsetXMm(), b.offsetYMm()), CurrentUser.id());
     ResponseEntity.BodyBuilder res = ResponseEntity.ok().header("X-Label-Count", Integer.toString(out.labels()))
         .header("X-Label-Pages", Integer.toString(out.pages()))
         .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + out.mode().filename() + "\"")

@@ -13,6 +13,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Which version runs here, and the update page of the admin. */
@@ -48,6 +50,14 @@ public class UpdateController {
   /** Admin: downloads and installs the newest version. 409 when there is none, one is already running, or this server cannot install. */
   @PostMapping("/api/v1/admin/updates/install")
   public UpdateService.Status install() { return updates.install(CurrentUser.id()); }
+
+  /** What the admin sends to switch the nightly install on or off. */
+  @Schema(name = "UpdateNightlyRequest")
+  public record NightlyRequest(boolean enabled) {}
+
+  /** Admin: installs new versions by itself every night at 3 AM, or stops doing so. */
+  @PutMapping("/api/v1/admin/updates/nightly")
+  public UpdateService.Status nightly(@RequestBody NightlyRequest body) { return updates.setNightly(body.enabled(), CurrentUser.id()); }
 
   /** Public: the signed description of the installer kept for the other shop PCs; 404 when there is none. It holds nothing secret. */
   @GetMapping(value = "/api/v1/public/update", produces = MediaType.APPLICATION_JSON_VALUE)

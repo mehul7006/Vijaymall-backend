@@ -57,6 +57,8 @@ public class LabelService {
   public static final int MAX_LABELS = 2000;
   /** Most different variants in one print request. */
   public static final int MAX_ITEMS = 200;
+  /** Farthest a print can be moved on the roll, in millimetres. */
+  public static final int MAX_OFFSET_MM = 10;
   /** The word that asks for one label per unit in stock. */
   public static final String FROM_STOCK = "fromStock";
 
@@ -88,10 +90,15 @@ public class LabelService {
 
   /**
    * A print request. {@code startPosition} (1-based) is only for SHEET templates. The dates and batch are printed on every label
-   * of the request when the template has those fields.
+   * of the request when the template has those fields. The offsets (null = 0, at most 10 mm each way) move a TSPL or ZPL print on the roll.
    */
   public record Request(UUID templateId, List<Item> items, Mode mode, Integer startPosition, LocalDate packedOn, LocalDate bestBefore,
-                        String batchNo) {}
+                        String batchNo, Double offsetXMm, Double offsetYMm) {
+    /** A request that does not move the print on the roll. */
+    public Request(UUID templateId, List<Item> items, Mode mode, Integer startPosition, LocalDate packedOn, LocalDate bestBefore, String batchNo) {
+      this(templateId, items, mode, startPosition, packedOn, bestBefore, batchNo, null, null);
+    }
+  }
 
   /**
    * The answer: {@code bytes} for PDF and the printer languages, {@code json} for the JSON mode (the other is null).
@@ -177,11 +184,18 @@ public class LabelService {
     List<Integer> copies = copies(items, ids);
     int total = copies.stream().mapToInt(Integer::intValue).sum();
     if (total > MAX_LABELS) throw ApiException.validation("items", "at most " + MAX_LABELS + " labels per print, this asks for " + total);
-    PrintJob job = new PrintJob(t, settings.getInt(Settings.LABEL_DPI), start, entries(t, req, items, products, copies, actor));
+    PrintJob job = new PrintJob(t, settings.getInt(Settings.LABEL_DPI), start, entries(t, req, items, products, copies, actor),
+        offset("offsetXMm", req.offsetXMm()), offset("offsetYMm", req.offsetYMm()));
     guardGujarati(job, req.mode());
     Printed printed = render(job, req.mode());
     record(job, req.mode(), actor);
     return printed;
+  }
+
+  private static double offset(String field, Double mm) {
+    if (mm == null) return 0;
+    if (mm.isNaN() || Math.abs(mm) > MAX_OFFSET_MM) throw ApiException.validation(field, "-" + MAX_OFFSET_MM + " to " + MAX_OFFSET_MM + " mm");
+    return mm;
   }
 
   private static int startPosition(LabelTemplate t, Integer given) {

@@ -23,6 +23,7 @@ import com.vijay.mall.pos.app.PosViews.SaleInput;
 import com.vijay.mall.pos.app.PosViews.Scan;
 import com.vijay.mall.pos.app.PosViews;
 import com.vijay.mall.pos.app.ShopService;
+import com.vijay.mall.pos.domain.PrintedBill;
 import com.vijay.mall.pos.domain.PosRecords.ReturnRecord;
 import com.vijay.mall.pos.domain.PosRecords.SaleRecord;
 import com.vijay.mall.pos.domain.PosRecords.ShopSetting;
@@ -90,11 +91,12 @@ public class PosController {
   public record ShopView(String shopName, String address, String phone, String gstin, String stateCode, String upiId,
                          String invoicePrefix, String receiptFooter, String weighedPrefix, WeighedMode weighedMode,
                          String promise, String details, String roundOffMode, boolean autoPrintPaymentSlip, boolean whatsappBillsEnabled,
-                         boolean bankRequireAccount) {
-    static ShopView of(ShopSetting s, String roundOffMode, boolean autoPrintPaymentSlip, boolean whatsappBillsEnabled, boolean bankRequireAccount) {
+                         boolean bankRequireAccount, String shortcuts) {
+    static ShopView of(ShopSetting s, String roundOffMode, boolean autoPrintPaymentSlip, boolean whatsappBillsEnabled, boolean bankRequireAccount,
+                       String shortcuts) {
       return new ShopView(s.shopName(), s.address(), s.phone(), s.gstin(), s.stateCode(), s.upiId(), s.invoicePrefix(),
           s.receiptFooter(), s.weighedPrefix(), s.weighedMode(), s.promise(), s.details(), roundOffMode, autoPrintPaymentSlip, whatsappBillsEnabled,
-          bankRequireAccount);
+          bankRequireAccount, shortcuts);
     }
   }
 
@@ -109,8 +111,14 @@ public class PosController {
   @Schema(name = "PosReturnBody")
   public record ReturnBody(@NotEmpty(message = "choose at least one item to return") List<@Valid ReturnLine> items, @Size(max = 200) String reason, List<@Valid Pay> refunds, String refundMode) {}
 
-  /** A bill rendered as plain text for a thermal printer, with the character width it was laid out for. */
-  public record Receipt(int width, String text) {}
+  /**
+   * A bill rendered as plain text for a thermal printer, with the character width it was laid out for, and the same bill as data
+   * ({@code bill}) for the printed layout with MRP, savings and the GST table; null for the other receipts.
+   */
+  public record Receipt(int width, String text, PrintedBill bill) {
+    /** A receipt that exists only as text (credit note, credit repayment, shift report). */
+    public Receipt(int width, String text) { this(width, text, null); }
+  }
 
   /** A UPI payment link (for the QR code) for an amount. */
   public record UpiLinkView(String link) {}
@@ -146,7 +154,8 @@ public class PosController {
   @GetMapping("/shop")
   public ShopView shop() {
     return ShopView.of(shop.get(), pos.roundOffMode(), settings == null || settings.getBool(Settings.PRINT_AUTO_SLIP),
-        whatsapp != null && whatsapp.enabled(), settings == null || settings.getBool(Settings.BANK_REQUIRE_ACCOUNT));
+        whatsapp != null && whatsapp.enabled(), settings == null || settings.getBool(Settings.BANK_REQUIRE_ACCOUNT),
+        settings == null ? "" : settings.get(Settings.POS_SHORTCUTS));
   }
 
   private RuntimeSettings settings;
@@ -231,7 +240,7 @@ public class PosController {
   /** Returns the bill as printable text for the given paper width in characters. */
   @GetMapping("/sales/{id}/receipt")
   public Receipt receipt(@PathVariable UUID id, @RequestParam(defaultValue = "32") int width) {
-    return new Receipt(width, pos.receipt(id, width));
+    return new Receipt(width, pos.receipt(id, width), pos.printedBill(id));
   }
 
   /** Returns the credit note of a return as printable text for the given paper width (32 or 48). 404 if the return is not on this bill. */

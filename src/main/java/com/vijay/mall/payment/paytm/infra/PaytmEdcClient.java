@@ -71,10 +71,17 @@ public class PaytmEdcClient implements PaytmTerminalService {
     body.put("merchantReferenceNo", clean(s.reference(), 32)); // the longest Paytm accepts
     Map<String, Object> ext = new LinkedHashMap<>();
     ext.put("autoAccept", Boolean.toString(cfg.autoAccept()));
-    ext.put("paymentMode", cfg.paymentMode());
+    ext.put("paymentMode", paymentMode(s.payMode()));
     body.put("merchantExtendedInfo", ext);
     if (cfg.timeoutConfig() > 0) body.put("timeoutConfig", cfg.timeoutConfig());
     return parse(post("/ecr/payment/request", body), false);
+  }
+
+  /** Paytm's word for how to pay. A machine limited to CARD or QR in the settings stays limited. */
+  private String paymentMode(String chosen) {
+    String allowed = cfg.paymentMode();
+    if (!"ALL".equals(allowed) || chosen == null) return allowed;
+    return "UPI".equals(chosen) ? "QR" : "CARD";
   }
 
   @Override

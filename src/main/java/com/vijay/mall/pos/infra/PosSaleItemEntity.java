@@ -28,6 +28,8 @@ class PosSaleItemEntity extends BaseEntity {
   long couponSharePaise;
   /** Whole paise the units cost, from the stock lots they came out of; null for bills from before lots. */
   Long costPaise;
+  /** MRP of one unit (or one kg) when it was sold, for the savings on the bill; null for bills from before it was kept. */
+  Long mrpPaise;
 
   /** Required by JPA; not for application code. */
   protected PosSaleItemEntity() {}

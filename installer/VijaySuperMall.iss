@@ -7,7 +7,9 @@
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
-#define Stage "build\stage"
+#ifndef Stage
+  #define Stage "build\stage"
+#endif
 
 [Setup]
 AppId={{6F1E7C2A-5B8D-4E1F-9A3C-2D7B91E4A001}
@@ -261,8 +263,10 @@ begin
     MoveAside('WebView2Loader.dll');
   end else
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM VijaySuperMall.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Exec(ExpandConstant('{sys}\net.exe'), 'stop VijayMallServer', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Exec(ExpandConstant('{sys}\net.exe'), 'stop VijayMallDB', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  { not "net stop": while the server is still closing it asks a Y/N question nobody can see, and Setup hangs for ever }
+  Exec('powershell.exe', '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "foreach ($n in ''VijayMallServer'',''VijayMallDB'') { ' +
+    '$s = Get-Service $n -ErrorAction SilentlyContinue; if ($s) { Stop-Service $n -Force -ErrorAction SilentlyContinue; ' +
+    'try { $s.WaitForStatus(''Stopped'', [TimeSpan]::FromSeconds(90)) } catch { } } }"', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

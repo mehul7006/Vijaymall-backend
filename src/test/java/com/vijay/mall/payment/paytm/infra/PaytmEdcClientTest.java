@@ -54,6 +54,17 @@ class PaytmEdcClientTest {
   }
 
   @Test
+  void theWayTheCustomerChoseOpensTheRightScreen() {
+    client.requestSale(new Sale("T1234567", "AAAAAAAB1", DT, 12345, "r", "UPI"));
+    assertThat(fake.lastBody.path("merchantExtendedInfo").path("paymentMode").asString()).isEqualTo("QR");
+    client.requestSale(new Sale("T1234567", "AAAAAAAB2", DT, 12345, "r", "CARD"));
+    assertThat(fake.lastBody.path("merchantExtendedInfo").path("paymentMode").asString()).isEqualTo("CARD");
+    cfg.put("paytm.paymentMode", "CARD");
+    client.requestSale(new Sale("T1234567", "AAAAAAAB3", DT, 12345, "r", "UPI"));
+    assertThat(fake.lastBody.path("merchantExtendedInfo").path("paymentMode").asString()).isEqualTo("CARD");
+  }
+
+  @Test
   void timeoutConfigAndModeAreSentWhenConfigured() {
     cfg.put("paytm.timeoutConfig", "5");
     cfg.put("paytm.paymentMode", "CARD");

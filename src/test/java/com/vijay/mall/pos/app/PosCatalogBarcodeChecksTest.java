@@ -88,6 +88,16 @@ class PosCatalogBarcodeChecksTest {
     assertThat(service.scan("2900000000019").product().name()).isEqualTo("Rice");
   }
 
+  @Test void scan_theSameCodeSentInAnotherWayIsFound() {
+    when(repo.productByBarcode("036000291452")).thenReturn(Optional.of(rice));
+    when(repo.productByBarcode("VSM-12A")).thenReturn(Optional.of(rice));
+    assertThat(service.scan("0036000291452").product().name()).isEqualTo("Rice"); // UPC-A as EAN-13
+    assertThat(service.scan("]E00036000291452").product().name()).isEqualTo("Rice"); // with the code type in front
+    assertThat(service.scan("vsm-12a").product().name()).isEqualTo("Rice"); // Caps Lock
+    when(repo.productByBarcode("0012345678905")).thenReturn(Optional.of(rice));
+    assertThat(service.scan("012345678905").product().name()).isEqualTo("Rice"); // EAN-13 as UPC-A
+  }
+
   @Test void scan_aRealWeighedLabelStillWorksWhenNoBarcodeMatches() {
     var scan = service.scan(Gtin.withCheckDigit("200010101500"));
     assertThat(scan.qty()).isEqualTo(1500);

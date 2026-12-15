@@ -179,4 +179,31 @@ class UpdateServiceTest {
     assertThat(AppVersion.compare("1.2", "1.2.0")).isZero();
     assertThat(AppVersion.compare("0.0.0-dev", "1.0.0")).isNegative();
   }
+
+  @Test
+  void theNightlyJobInstallsANewerReleaseOnlyWhenSwitchedOn() throws Exception {
+    release("1.2.0", manifest("1.2.0", SETUP, keys), SETUP);
+    UpdateService s = service();
+    when(settings.getBool(Settings.UPDATE_NIGHTLY)).thenReturn(false);
+    s.nightlyInstall();
+    assertThat(s.status().latest()).isNull(); // switched off: not even a check
+    verify(runner, never()).start();
+
+    when(settings.getBool(Settings.UPDATE_NIGHTLY)).thenReturn(true);
+    assertThat(s.status().nightly()).isTrue();
+    s.nightlyInstall();
+    verify(runner, timeout(5000)).start();
+    assertThat(until(s, UpdateService.State.INSTALLING).state()).isEqualTo(UpdateService.State.INSTALLING);
+  }
+
+  @Test
+  void theNightlyJobDoesNothingWithoutANewerRelease() throws Exception {
+    release("1.1.0", manifest("1.1.0", SETUP, keys), SETUP);
+    when(settings.getBool(Settings.UPDATE_NIGHTLY)).thenReturn(true);
+    UpdateService s = service();
+    s.nightlyInstall();
+    assertThat(s.status().latest()).isEqualTo("1.1.0");
+    assertThat(s.status().state()).isEqualTo(UpdateService.State.IDLE);
+    verify(runner, never()).start();
+  }
 }

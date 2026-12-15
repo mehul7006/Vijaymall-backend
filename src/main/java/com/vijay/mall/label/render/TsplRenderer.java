@@ -42,6 +42,7 @@ public class TsplRenderer {
     LabelTemplate t = job.template();
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     String size = "SIZE " + mm(Math.round(RollLayout.rowWidthMm(t) * 100) / 100.0) + " mm," + mm(t.heightMm()) + " mm";
+    int dy = dots(job.offsetYMm(), job.dpi());
     for (RollLayout.Row row : RollLayout.rows(job)) {
       line(out, size);
       line(out, "GAP 2 mm,0 mm");
@@ -51,11 +52,11 @@ public class TsplRenderer {
       for (int c = 0; c < row.entries().size(); c++) {
         int entry = row.entries().get(c);
         if (entry < 0) continue;
-        int dx = dots(RollLayout.columnXMm(t, c), job.dpi());
+        int dx = dots(RollLayout.columnXMm(t, c) + job.offsetXMm(), job.dpi());
         for (LabelElement e : job.entries().get(entry).elements()) {
           switch (e) {
-            case LabelElement.Text x -> text(out, x, job.dpi(), dx);
-            case LabelElement.Barcode b -> barcode(out, b, job.dpi(), dx);
+            case LabelElement.Text x -> text(out, x, job.dpi(), dx, dy);
+            case LabelElement.Barcode b -> barcode(out, b, job.dpi(), dx, dy);
           }
         }
       }
@@ -68,9 +69,9 @@ public class TsplRenderer {
 
   private static void line(ByteArrayOutputStream out, String text) { out.writeBytes((text + "\r\n").getBytes(StandardCharsets.ISO_8859_1)); }
 
-  private void text(ByteArrayOutputStream out, LabelElement.Text t, int dpi, int dx) {
-    int x = dots(t.xMm(), dpi) + dx;
-    int y = dots(t.yMm(), dpi);
+  private void text(ByteArrayOutputStream out, LabelElement.Text t, int dpi, int dx, int dy) {
+    int x = Math.max(0, dots(t.xMm(), dpi) + dx);
+    int y = Math.max(0, dots(t.yMm(), dpi) + dy);
     int boxW = dots(t.widthMm(), dpi);
     if (t.gujarati()) {
       GujaratiRenderer.Bitmap bmp = gujarati.render(t.text(), t.fontPt(), t.bold(), dpi, t.widthMm());
@@ -81,22 +82,23 @@ public class TsplRenderer {
       return;
     }
     int wanted = dots(t.fontPt() * MM_PER_PT, dpi);
+    String text = ascii(t.text());
+    // the largest font of that height in which the whole text still fits the line; a text too long even for the smallest is cut
     int[] font = FONTS[0];
     for (int[] f : FONTS) {
-      if (f[2] <= wanted * 1.25) font = f;
+      if (f[2] <= wanted * 1.25 && text.length() * f[1] <= boxW) font = f;
     }
-    String text = ascii(t.text());
     int maxChars = Math.max(1, boxW / font[1]);
     if (text.length() > maxChars) text = text.substring(0, maxChars);
     int left = alignedX(x, boxW, text.length() * font[1], t.align());
     line(out, "TEXT " + left + "," + y + ",\"" + font[0] + "\",0,1,1,\"" + text + "\"");
   }
 
-  private void barcode(ByteArrayOutputStream out, LabelElement.Barcode b, int dpi, int dx) {
+  private void barcode(ByteArrayOutputStream out, LabelElement.Barcode b, int dpi, int dx, int dy) {
     BitMatrix bits = BarcodeBits.encode(b.type(), b.payload());
     int module = moduleDots(b, bits, dpi);
-    int x = alignedX(dots(b.xMm(), dpi) + dx, dots(b.widthMm(), dpi), module * bits.getWidth(), Alignment.CENTER);
-    int y = dots(b.yMm(), dpi);
+    int x = alignedX(Math.max(0, dots(b.xMm(), dpi) + dx), dots(b.widthMm(), dpi), module * bits.getWidth(), Alignment.CENTER);
+    int y = Math.max(0, dots(b.yMm(), dpi) + dy);
     if (b.type() == BarcodeType.QR) {
       line(out, "QRCODE " + x + "," + y + ",M," + Math.min(10, module) + ",A,0,\"" + ascii(b.payload()) + "\"");
       return;

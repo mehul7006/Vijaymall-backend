@@ -22,6 +22,8 @@ public final class LabelLayout {
   static final double LINE_FACTOR = 1.2;
   /** Smallest barcode box height for EAN-13 and Code 128 (bars plus digits). */
   static final double MIN_LINEAR_MM = 7;
+  /** The same on a label that has no room for more. */
+  static final double MIN_LINEAR_COMPACT_MM = 5;
   /** Largest barcode box height for EAN-13 and Code 128. */
   static final double MAX_LINEAR_MM = 16;
   /** Smallest QR code side. */
@@ -50,8 +52,62 @@ public final class LabelLayout {
   /** True when the text has a letter from the Gujarati block. */
   public static boolean hasGujarati(String text) { return text.chars().anyMatch(c -> c >= 0x0A80 && c <= 0x0AFF); }
 
-  /** Lays out one label of the template with the given data. */
+  /**
+   * Lays out one label of the template with the given data. A label too low for one field per line (34 x 20 mm, A4 sheets with 65 or
+   * 84 stickers) is laid out tighter: the pack size follows the name, and MRP and price share a line.
+   */
   public static Layout layout(LabelTemplate t, LabelData d) {
+    Layout normal = stacked(t, d);
+    if (normal.fits()) return normal;
+    Layout tight = compact(t, d);
+    return tight.fits() ? tight : normal;
+  }
+
+  private static Layout compact(LabelTemplate t, LabelData d) {
+    LabelFields f = t.fields();
+    double pad = t.heightMm() < 15 ? 0.5 : 1;
+    double usableW = t.widthMm() - 2 * pad;
+    double base = f.fontSize();
+    List<LabelElement> out = new ArrayList<>();
+    double y = pad;
+    if (f.shopName() && notBlank(d.shopName())) y = line(out, pad, y, usableW, d.shopName(), base, true, f.alignment());
+    String pack = packLine(f, d);
+    NameLanguage lang = f.productName();
+    boolean english = lang == NameLanguage.EN || lang == NameLanguage.BOTH || (lang == NameLanguage.GU && blank(d.nameGu()));
+    boolean gujarati = (lang == NameLanguage.GU || lang == NameLanguage.BOTH) && notBlank(d.nameGu());
+    if (english) {
+      y = line(out, pad, y, usableW, withPack(d.nameEn(), pack, base, usableW, false), base, true, f.alignment());
+      pack = "";
+    }
+    if (gujarati) {
+      y = line(out, pad, y, usableW, withPack(d.nameGu(), pack, base, usableW, true), base, false, f.alignment());
+      pack = "";
+    }
+    if (!pack.isEmpty()) y = line(out, pad, y, usableW, pack, base, false, f.alignment());
+    if (f.mrp() && f.price()) {
+      double left = usableW * 0.52;
+      line(out, pad, y, left, "MRP " + money(d.mrpPaise()).substring(3), base, false, Alignment.LEFT);
+      y = line(out, pad + left, y, usableW - left, money(d.pricePaise()), base, true, Alignment.RIGHT);
+    } else if (f.mrp()) {
+      y = line(out, pad, y, usableW, "MRP " + money(d.mrpPaise()), base, true, f.alignment());
+    } else if (f.price()) {
+      y = line(out, pad, y, usableW, money(d.pricePaise()), base, true, f.alignment());
+    }
+    String dates = dateLine(f, d);
+    if (!dates.isEmpty()) y = line(out, pad, y, usableW, dates, base, false, f.alignment());
+    if (f.batchNo() && notBlank(d.batchNo())) y = line(out, pad, y, usableW, "Batch " + d.batchNo().strip(), base, false, f.alignment());
+    if (!out.isEmpty()) y += 0.3;
+    return withBarcode(t, d, out, y, pad, usableW, MIN_LINEAR_COMPACT_MM);
+  }
+
+  /** The name followed by the pack size; a name too long for the line is cut so that the pack size stays readable. */
+  private static String withPack(String name, String pack, double pt, double widthMm, boolean gujarati) {
+    if (pack.isEmpty() || name.toLowerCase(Locale.ROOT).contains(pack.toLowerCase(Locale.ROOT))) return name;
+    double packMm = (pack.length() + 1) * pt * MM_PER_PT * (gujarati ? 0.65 : 0.55);
+    return fit(name, pt, Math.max(0, widthMm - packMm), gujarati) + " " + pack;
+  }
+
+  private static Layout stacked(LabelTemplate t, LabelData d) {
     LabelFields f = t.fields();
     double pad = PADDING_MM;
     double usableW = t.widthMm() - 2 * pad;
@@ -74,9 +130,14 @@ public final class LabelLayout {
     if (!dates.isEmpty()) y = line(out, y, usableW, dates, base, false, f.alignment());
     if (f.batchNo() && notBlank(d.batchNo())) y = line(out, y, usableW, "Batch " + d.batchNo().strip(), base, false, f.alignment());
     if (!out.isEmpty()) y += 0.5;
+    return withBarcode(t, d, out, y, pad, usableW, MIN_LINEAR_MM);
+  }
+
+  /** Adds the barcode in what is left under the text. */
+  private static Layout withBarcode(LabelTemplate t, LabelData d, List<LabelElement> out, double y, double pad, double usableW, double minLinear) {
     double room = t.heightMm() - pad - y;
     boolean qr = t.barcodeType() == BarcodeType.QR;
-    double minimum = qr ? MIN_QR_MM : MIN_LINEAR_MM;
+    double minimum = qr ? MIN_QR_MM : minLinear;
     double height = qr ? Math.min(Math.min(room, usableW), 24) : Math.min(room, MAX_LINEAR_MM);
     double width = qr ? height : t.barcodeType() == BarcodeType.EAN13 ? Math.min(usableW, EAN_WIDTH_MM) : usableW;
     if (room >= minimum) {
@@ -101,9 +162,13 @@ public final class LabelLayout {
   private static String date(LocalDate date) { return DATE.format(date); }
 
   private static double line(List<LabelElement> out, double y, double usableW, String text, double pt, boolean bold, Alignment align) {
+    return line(out, PADDING_MM, y, usableW, text, pt, bold, align);
+  }
+
+  private static double line(List<LabelElement> out, double x, double y, double usableW, String text, double pt, boolean bold, Alignment align) {
     double h = pt * MM_PER_PT * LINE_FACTOR;
     boolean gu = hasGujarati(text);
-    out.add(new LabelElement.Text(PADDING_MM, y, usableW, h, fit(text, pt, usableW, gu), pt, bold, align, gu));
+    out.add(new LabelElement.Text(x, y, usableW, h, fit(text, pt, usableW, gu), pt, bold, align, gu));
     return y + h;
   }
 

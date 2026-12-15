@@ -158,6 +158,11 @@ public class TerminalPaymentService {
    *     422 {@code TERMINAL_REJECTED} with Paytm's plain reason when Paytm refuses the sale; 503 {@code PAYTM_NOT_CONFIGURED}
    */
   public TerminalPaymentView start(UUID actor, String idemKey, UUID terminalRowId, long amountPaise, String reference) {
+    return start(actor, idemKey, terminalRowId, amountPaise, reference, null);
+  }
+
+  /** The same, opening the machine at the card screen ({@code CARD}) or at the QR with the amount ({@code UPI}). */
+  public TerminalPaymentView start(UUID actor, String idemKey, UUID terminalRowId, long amountPaise, String reference, String payMode) {
     requireReady();
     if (idemKey == null || idemKey.isBlank() || idemKey.length() > 100) throw ApiException.validation("Idempotency-Key", "header is required (at most 100 characters)");
     if (terminalRowId == null) throw ApiException.validation("terminalId", "is required");
@@ -201,7 +206,7 @@ public class TerminalPaymentService {
       details.put("fields", Map.of("terminalId", "this machine already has an open payment"));
       throw ApiException.conflict("TERMINAL_BUSY", "This card machine already has a payment waiting. Finish or cancel it first.", details);
     }
-    PaytmReply reply = paytm.requestSale(new PaytmTerminalService.Sale(p.terminalId, p.merchantTransactionId, p.txnDateTime, amountPaise, ref));
+    PaytmReply reply = paytm.requestSale(new PaytmTerminalService.Sale(p.terminalId, p.merchantTransactionId, p.txnDateTime, amountPaise, ref, payMode));
     return afterSale(p.id, reply);
   }
 

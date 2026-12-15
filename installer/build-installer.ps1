@@ -58,6 +58,13 @@ Step "Desktop program (VijaySuperMall.exe)"
 & (Join-Path $Here "desktop\build-desktop.ps1") -Version $Version | Out-Null
 
 Step "Staging"
+# a local test server may be running from build\stage (local-test\start-local.bat): leave its files alone and stage next to it
+$StageName = "build\stage"
+$StageFull = [IO.Path]::GetFullPath($Stage); $StageLink = "E:\vijay mall\installer\build\stage"
+if (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and ($_.CommandLine.Replace("/", "\") -match ([regex]::Escape($StageFull) + "\\|" + [regex]::Escape($StageLink) + "\\")) -and $_.Name -match "^(java|postgres)" }) {
+  $StageName = "build\stage-setup"; $Stage = Join-Path $Here $StageName
+  Write-Host "build\stage is in use by a local test server: using $StageName"
+}
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force (Join-Path $Stage "app"), (Join-Path $Stage "service"), (Join-Path $Stage "scripts") | Out-Null
 Copy-Item -Recurse $runtime (Join-Path $Stage "runtime")
@@ -75,7 +82,7 @@ New-Item -ItemType Directory -Force (Join-Path $Stage "desktop") | Out-Null
 Copy-Item (Join-Path $Here "desktop\bin\*") (Join-Path $Stage "desktop")
 
 Step "Installer (Inno Setup)"
-& $Iscc "/DAppVersion=$Version" (Join-Path $Here "VijaySuperMall.iss")
+& $Iscc "/DAppVersion=$Version" "/DStage=$StageName" (Join-Path $Here "VijaySuperMall.iss")
 Check $LASTEXITCODE "Inno Setup"
 $exe = Get-ChildItem (Join-Path $Here "output") -Filter *.exe | Sort-Object LastWriteTime | Select-Object -Last 1
 

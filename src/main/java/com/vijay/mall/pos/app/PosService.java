@@ -12,6 +12,7 @@ import com.vijay.mall.common.error.ApiException;
 import com.vijay.mall.common.metrics.Metrics;
 import com.vijay.mall.config.RuntimeSettings;
 import com.vijay.mall.config.Settings;
+import com.vijay.mall.identity.infra.AddressRepository;
 import com.vijay.mall.identity.domain.User;
 import com.vijay.mall.identity.infra.UserRepository;
 import com.vijay.mall.inventory.app.InventoryService;
@@ -47,6 +48,7 @@ import com.vijay.mall.pos.domain.PosRecords.ReturnRecord;
 import com.vijay.mall.pos.domain.PosRecords.SaleItemRecord;
 import com.vijay.mall.pos.domain.PosRecords.SaleRecord;
 import com.vijay.mall.pos.domain.PosRecords.ShopSetting;
+import com.vijay.mall.pos.domain.PrintedBill;
 import com.vijay.mall.pos.domain.ReceiptData;
 import com.vijay.mall.pos.domain.ReceiptLine;
 import com.vijay.mall.pos.domain.ReceiptText;
@@ -67,6 +69,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -618,16 +621,19 @@ public class PosService implements ReferenceLookup {
    *
    * @param couponShares each line's part of the coupon discount in paise, or {@code null} when the bill has no coupon
    */
-  private static List<SaleItemRecord> saleItems(BillCalculator.Bill bill, List<UUID> itemIds, Map<UUID, Long> costs, long[] couponShares) {
+  private List<SaleItemRecord> saleItems(BillCalculator.Bill bill, List<UUID> itemIds, Map<UUID, Long> costs, long[] couponShares) {
+    Map<UUID, ProductData> products = catalog.productsById(bill.lines().stream().map(BillCalculator.Line::productId).collect(Collectors.toSet()));
     List<SaleItemRecord> out = new ArrayList<>();
     for (int i = 0; i < bill.lines().size(); i++) {
       var l = bill.lines().get(i);
       out.add(new SaleItemRecord(itemIds.get(i), l.productId(), l.name(), l.soldBy(), l.qty(), l.unitPricePaise(), l.linePaise(), l.discountPaise(),
           l.netPaise(), l.gstPercent(), l.hsn(), l.tax().taxable(), l.tax().cgst(), l.tax().sgst(), 0,
-          couponShares == null ? 0 : couponShares[i], costs.get(itemIds.get(i))));
+          couponShares == null ? 0 : couponShares[i], costs.get(itemIds.get(i)), mrp(products.get(l.productId()))));
     }
     return out;
   }
+
+  private static Long mrp(ProductData p) { return p == null ? null : p.mrpPaise(); }
 
   /** Refuses a rung line that cannot be a real sale: missing or non-positive numbers, a GST rate the system does not accept. */
   private static void checkRungLine(RungLine l) {
@@ -823,6 +829,53 @@ public class PosService implements ReferenceLookup {
     } catch (IllegalArgumentException e) {
       throw ApiException.validation("width", e.getMessage());
     }
+  }
+
+  private ShopProfileService profile;
+
+  /** Optional (plain unit tests run without it): the shop's e-mail address, printed on the bill. */
+  @Autowired(required = false)
+  void setProfile(ShopProfileService profile) { this.profile = profile; }
+
+  private AddressRepository addresses;
+
+  /** Optional (plain unit tests run without it): the customer's city, printed on the bill. */
+  @Autowired(required = false)
+  void setAddresses(AddressRepository addresses) { this.addresses = addresses; }
+
+  /**
+   * The bill as data, for the printed bill with MRP, savings and a GST table.
+   *
+   * @throws ApiException 404 if there is no such bill
+   */
+  public PrintedBill printedBill(UUID id) {
+    SaleRecord s = get(id);
+    ShopSetting shopInfo = shop.get();
+    User customer = s.customerId() == null ? null : users.findById(s.customerId()).orElse(null);
+    String name = customer == null || customer.name() == null || customer.name().isBlank()
+        ? Objects.requireNonNullElse(s.customerMobile(), "") : customer.name().strip();
+    // bills from before the MRP was kept use the product's MRP of today
+    Map<UUID, Long> mrps = new HashMap<>();
+    catalog.productsById(s.items().stream().filter(i -> i.mrpPaise() == null).map(SaleItemRecord::productId).collect(Collectors.toSet()))
+        .forEach((pid, p) -> mrps.put(pid, p.mrpPaise()));
+    return PrintedBill.of(s, new PrintedBill.Shop(shopInfo.shopName(), shopInfo.address(), profile == null ? "" : profile.get().email(),
+            shopInfo.phone(), shopInfo.gstin(), setting(Settings.BILL_TERMS), shopInfo.receiptFooter()),
+        s.createdAt().atZone(InvoiceNumbers.SHOP_ZONE), cashierName(s.cashierId()), name, city(s.customerId()), mrps);
+  }
+
+  private String setting(Settings.Def def) {
+    String v = settings == null ? null : settings.get(def);
+    return v == null ? "" : v.strip();
+  }
+
+  /** The city of the customer's default (or first) address; the shop's own city when it is not known. */
+  private String city(UUID customerId) {
+    if (customerId != null && addresses != null) {
+      Optional<String> own = addresses.list(customerId).stream().filter(a -> a.city() != null && !a.city().isBlank())
+          .sorted((a, b) -> Boolean.compare(b.isDefault(), a.isDefault())).map(a -> a.city().strip()).findFirst();
+      if (own.isPresent()) return own.get();
+    }
+    return setting(Settings.BILL_CITY);
   }
 
   /**

@@ -201,6 +201,25 @@ class UnifiedCardMachineIT extends IntegrationTestBase {
     return txn + "," + order + "," + today() + " 10:00:00,,ACQUIRING,SUCCESS," + amount + "," + fee + "," + gst + "," + settled + "," + today() + "," + utr + ",N," + mode + "\n";
   }
 
+  // ---------- UPI on the machine ----------
+  @Test
+  void aConnectedMachineIsOfferedForUpiShowsTheQrAndGoesOnTheBill() {
+    Object acc = machine("Counter QR").get("moneyAccountId");
+    Object manual = account("Plain machine", "CARD_TERMINAL", "manual", tid(), null).get("id");
+    List<Map> channels = (List<Map>) get("/api/v1/pos/payment-channels", cashier).getBody().get("_array");
+    assertThat(channels).anySatisfy(c -> assertThat(c).containsEntry("mode", "UPI").containsEntry("moneyAccountId", acc).containsEntry("kind", "CARD_TERMINAL"));
+    assertThat(channels).as("a machine that gets no amount is no UPI channel").noneMatch(c -> "UPI".equals(c.get("mode")) && manual.equals(c.get("moneyAccountId")));
+
+    FAKE.fallback(Script.UPI_SUCCESS);
+    var res = call(HttpMethod.POST, TERMINAL_PAYMENTS, cashier, Map.of("amountPaise", 12500, "reference", "QR" + System.nanoTime(), "moneyAccountId", acc, "mode", "UPI"), UUID.randomUUID().toString());
+    assertThat(res.getStatusCode()).as(String.valueOf(res.getBody())).isEqualTo(HttpStatus.CREATED);
+    assertThat(FAKE.requests).anyMatch(r -> r.contains("12500") && r.replace(" ", "").contains("\"paymentMode\":\"QR\""));
+    Object id = res.getBody().get("id");
+    pollUntil(id, "APPROVED");
+    // the till names the machine's account on the UPI line too
+    sellOk(List.of(Map.of("mode", "UPI", "amountPaise", 12500, "terminalPaymentId", id, "moneyAccountId", acc)));
+  }
+
   // ---------- accounts follow the machines ----------
   @Test
   void everyMachineHasItsOwnAccountThatFollowsItAndShowsAsAChannel() {
