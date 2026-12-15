@@ -355,8 +355,8 @@ public final class Settings {
   // ---- app updates
   /** The GitHub repository whose releases hold new versions. */
   public static final Def UPDATE_REPOSITORY = text("update.repository", Group.UPDATES, "GitHub repository with the releases",
-      "Owner and name, for example my-shop/vijay-releases. It must be public (it holds only the installer, never the source code). Blank = no update check.",
-      "app.update.repository", "", 140);
+      "Owner and name, for example my-shop/vijay-releases. It must be public (it holds only the installer, never the source code). Blank = the shop's own repository mehul7006/vijay-releases.",
+      "app.update.repository", "mehul7006/vijay-releases", 140);
   /** Whether the server looks for a new version by itself. */
   public static final Def UPDATE_AUTO_CHECK = flag("update.autoCheck", Group.UPDATES, "Look for new versions automatically",
       "On: the server looks every 6 hours and shows a notice to the admin. Nothing is installed until an admin presses Update now, unless the 3 AM nightly update is on.", "app.update.auto-check", "true");

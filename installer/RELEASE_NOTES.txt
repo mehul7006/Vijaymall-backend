@@ -1,3 +1,6 @@
+- Configuration is hidden from the menus until the version number is tapped 7 times and the master password typed; it locks again by itself after 15 minutes.
+- Test buttons for SMS, e-mail, WhatsApp and Razorpay also need the master password.
+- Updates now come from the shop's own release page by themselves: no address to type.
 - New: automatic update every night at 3 AM. Switch it on in Admin, More, Version and updates. Off by default.
 - Fixed: Setup could freeze while closing the running server during an update.
 - New: shortcut keys. F1 cash, F2 UPI, F3 card machine, F4 udhar, F9 charge and more; Alt+1 to Alt+9 open pages. The admin changes every key under Settings, Shortcut keys.
