@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -301,12 +302,17 @@ public class MoneyAccountService {
     if (requested != null) {
       Account a = repo.find(requested).orElseThrow(() -> ApiException.validation(field, "no such money account"));
       if (!a.active() && !keepInactive) throw ApiException.validation(field, "this money account is switched off");
-      if (!KINDS_FOR_MODE.getOrDefault(mode, Set.of()).contains(a.kind())) throw ApiException.validation(field, a.kind() + " cannot receive " + mode);
+      if (!KINDS_FOR_MODE.getOrDefault(mode, Set.of()).contains(a.kind()) && !upiOnMachine(mode, a)) throw ApiException.validation(field, a.kind() + " cannot receive " + mode);
       return a.id();
     }
     Optional<UUID> configured = parse(settings.get(defaultSetting(mode))).flatMap(repo::find).filter(Account::active).map(Account::id);
     if (configured.isPresent()) return configured.get();
     return "CASH".equals(mode) ? repo.firstActive("CASH", null).map(Account::id).orElse(null) : null;
+  }
+
+  /** A machine that gets the amount from the till (not a manual one) also shows a UPI QR, so a UPI line may go to its account. */
+  private static boolean upiOnMachine(String mode, Account a) {
+    return "UPI".equals(mode) && "CARD_TERMINAL".equals(a.kind()) && !"manual".equalsIgnoreCase(a.provider());
   }
 
   /** One way the cashier can take a payment: a vendor, optionally a terminal, and the account the money lands in. */
@@ -318,6 +324,9 @@ public class MoneyAccountService {
     for (String mode : List.of("CASH", "UPI", "CARD")) {
       Optional<UUID> configured = parse(settings.get(defaultSetting(mode)));
       List<Account> accs = repo.activeForKinds(KINDS_FOR_MODE.get(mode).stream().filter(k -> !"BANK".equals(k)).toList());
+      if ("UPI".equals(mode)) {
+        accs = Stream.concat(accs.stream(), repo.activeForKinds(List.of("CARD_TERMINAL")).stream().filter(a -> upiOnMachine(mode, a))).toList();
+      }
       boolean any = accs.stream().anyMatch(a -> configured.filter(a.id()::equals).isPresent());
       for (int i = 0; i < accs.size(); i++) {
         Account a = accs.get(i);

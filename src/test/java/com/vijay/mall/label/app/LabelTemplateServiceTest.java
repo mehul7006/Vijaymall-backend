@@ -183,7 +183,7 @@ class LabelTemplateServiceTest {
   }
 
   @Test void qrNeedsEnoughHeight() {
-    var in = new Input("q", Kind.THERMAL, 30.0, 25.0, null, null, null, null, null, null, BarcodeType.QR, new LabelFields(false, NameLanguage.EN, true, true, true, false, false, false, false, 8, Alignment.CENTER));
+    var in = new Input("q", Kind.THERMAL, 30.0, 16.0, null, null, null, null, null, null, BarcodeType.QR, new LabelFields(false, NameLanguage.EN, true, true, true, false, false, false, false, 8, Alignment.CENTER));
     assertInvalid(in, "fields");
   }
 

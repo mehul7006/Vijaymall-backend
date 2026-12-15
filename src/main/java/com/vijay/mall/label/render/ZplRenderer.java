@@ -41,11 +41,14 @@ public class ZplRenderer {
       for (int c = 0; c < row.entries().size(); c++) {
         int entry = row.entries().get(c);
         if (entry < 0) continue;
-        if (t.columns() > 1) sb.append("^LH").append(dots(RollLayout.columnXMm(t, c), job.dpi())).append(",0\n");
+        int dx = 0;
+        if (job.offsetXMm() != 0) dx = dots(RollLayout.columnXMm(t, c) + job.offsetXMm(), job.dpi()); // ^LH cannot go left of the roll
+        else if (t.columns() > 1) sb.append("^LH").append(dots(RollLayout.columnXMm(t, c), job.dpi())).append(",0\n");
+        int dy = dots(job.offsetYMm(), job.dpi());
         for (LabelElement e : job.entries().get(entry).elements()) {
           switch (e) {
-            case LabelElement.Text x -> text(sb, x, job.dpi());
-            case LabelElement.Barcode b -> barcode(sb, b, job.dpi());
+            case LabelElement.Text x -> text(sb, x, job.dpi(), dx, dy);
+            case LabelElement.Barcode b -> barcode(sb, b, job.dpi(), dx, dy);
           }
         }
       }
@@ -54,9 +57,9 @@ public class ZplRenderer {
     return sb.toString().getBytes(StandardCharsets.US_ASCII);
   }
 
-  private void text(StringBuilder sb, LabelElement.Text t, int dpi) {
-    int x = dots(t.xMm(), dpi);
-    int y = dots(t.yMm(), dpi);
+  private void text(StringBuilder sb, LabelElement.Text t, int dpi, int dx, int dy) {
+    int x = Math.max(0, dots(t.xMm(), dpi) + dx);
+    int y = Math.max(0, dots(t.yMm(), dpi) + dy);
     if (t.gujarati()) {
       GujaratiRenderer.Bitmap bmp = gujarati.render(t.text(), t.fontPt(), t.bold(), dpi, t.widthMm());
       byte[] bits = bmp.packed(true);
@@ -73,12 +76,12 @@ public class ZplRenderer {
 
   private static char justify(Alignment a) { return a == Alignment.LEFT ? 'L' : a == Alignment.CENTER ? 'C' : 'R'; }
 
-  private void barcode(StringBuilder sb, LabelElement.Barcode b, int dpi) {
+  private void barcode(StringBuilder sb, LabelElement.Barcode b, int dpi, int dx, int dy) {
     BitMatrix bits = BarcodeBits.encode(b.type(), b.payload());
     int module = moduleDots(b, bits, dpi);
     int boxW = dots(b.widthMm(), dpi);
-    int x = alignedX(dots(b.xMm(), dpi), boxW, module * bits.getWidth(), Alignment.CENTER);
-    int y = dots(b.yMm(), dpi);
+    int x = alignedX(Math.max(0, dots(b.xMm(), dpi) + dx), boxW, module * bits.getWidth(), Alignment.CENTER);
+    int y = Math.max(0, dots(b.yMm(), dpi) + dy);
     sb.append("^FO").append(x).append(',').append(y);
     if (b.type() == BarcodeType.QR) {
       sb.append("^BQN,2,").append(Math.min(10, module)).append("^FDQA,").append(ascii(b.payload())).append("^FS\n");

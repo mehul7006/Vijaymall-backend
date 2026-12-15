@@ -6,6 +6,7 @@ Four things for the Flutter team. Everything below is live on the server; nothin
 
 - New setting `print.autoPaymentSlip` (group "Counter rules", default `true`). The admin changes it in Configuration like any other setting.
 - `GET /api/v1/pos/shop` now also returns `autoPrintPaymentSlip` (boolean). Read it with the shop data and cache it with the rest (needed offline).
+- It also returns `shortcuts`: JSON text of the shortcut keys the admin changed (`{"pos.cash":"F1","pos.hold":"Ctrl+H"}`, `""` = no key, blank = none changed). The built-in keys live in the app (`lib/data/shortcuts.dart`). Saved with `PUT /admin/config` as `pos.shortcuts`; unknown keys and one key for two actions are refused with 400.
 - Till rule: when it is `true`, as soon as a payment succeeds (counter sale `201`, a card machine / Paytm payment `APPROVED` that completes the bill) call `GET /pos/sales/{id}/receipt?width=32|48` and send the text to the printer without a button press. When `false`, show the Print button as before. Keep a manual Print / Reprint button either way.
 - Printing is done by the app; the server only supplies the switch and the text.
 

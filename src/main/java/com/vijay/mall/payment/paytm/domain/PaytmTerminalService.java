@@ -12,8 +12,14 @@ public interface PaytmTerminalService {
    * @param transactionDateTime India time {@code yyyy-MM-dd HH:mm:ss}; the same value must be used for status and void
    * @param amountPaise amount in paise
    * @param reference bill number or cart reference, shown on the machine and kept as the merchant reference
+   * @param payMode {@code CARD} or {@code UPI} when the customer already chose, or null for the way set in the settings
    */
-  record Sale(String terminalId, String merchantTransactionId, String transactionDateTime, long amountPaise, String reference) {}
+  record Sale(String terminalId, String merchantTransactionId, String transactionDateTime, long amountPaise, String reference, String payMode) {
+    /** A sale that offers what the settings say. */
+    public Sale(String terminalId, String merchantTransactionId, String transactionDateTime, long amountPaise, String reference) {
+      this(terminalId, merchantTransactionId, transactionDateTime, amountPaise, reference, null);
+    }
+  }
 
   /**
    * Identifies an earlier sale.

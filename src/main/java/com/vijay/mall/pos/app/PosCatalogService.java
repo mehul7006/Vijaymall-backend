@@ -31,11 +31,13 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -80,7 +82,7 @@ public class PosCatalogService {
     ScannedCode code = decode(raw, s);
     return switch (code) {
       case ScannedCode.Plain p -> {
-        UUID id = repo.productByBarcode(p.code()).orElseThrow(() -> ApiException.notFound("Barcode"));
+        UUID id = productOf(p.code()).orElseThrow(() -> ApiException.notFound("Barcode"));
         PosProduct product = one(id);
         if (product.soldBy() == SoldBy.WEIGHT) throw ApiException.validation("code", "weighed item: enter the weight");
         yield new Scan(product, 1, product.soldBy().lineAmount(product.pricePaise(), 1),
@@ -103,7 +105,7 @@ public class PosCatalogService {
    * prefix (store-generated barcodes may). The switched-on variable-measure reader is tried before the shop's weighed prefix.
    */
   private ScannedCode decode(String raw, ShopSetting s) {
-    String text = raw == null ? "" : raw.strip();
+    String text = raw == null ? "" : SYMBOLOGY.matcher(raw.strip()).replaceFirst("");
     if (variableMeasure != null && variableMeasure.enabled()) {
       Optional<VariableMeasureBarcode.Reading> reading = variableMeasure.parse(text);
       if (reading.isPresent()) return new ScannedCode.Weighed(reading.get().itemCode(), reading.get().value(), s.weighedMode());
@@ -155,12 +157,29 @@ public class PosCatalogService {
     return found.withItems(views(found.items()));
   }
 
+  /** The code type some scanners put before the digits, such as {@code ]E0} for EAN-13. */
+  private static final Pattern SYMBOLOGY = Pattern.compile("^][A-Za-z][0-9](?=.)");
+
+  /**
+   * The product of a scanned code. Scanners send one and the same barcode in different ways: UPC-A as 12 digits or as EAN-13 with
+   * a zero in front, and letters as capitals or not (Caps Lock), so those are tried when the exact code is not known.
+   */
+  private Optional<UUID> productOf(String code) {
+    Set<String> forms = new LinkedHashSet<>();
+    forms.add(code);
+    if (code.matches("\\d{12}")) forms.add("0" + code);
+    if (code.matches("0\\d{12}")) forms.add(code.substring(1));
+    forms.add(code.toUpperCase(Locale.ROOT));
+    forms.add(code.toLowerCase(Locale.ROOT));
+    return forms.stream().map(repo::productByBarcode).flatMap(Optional::stream).findFirst();
+  }
+
   /** Products that own the typed text as a barcode or as an item code (PLU, leading zeros ignored). */
   private Set<UUID> exactMatches(String q) {
     Set<UUID> ids = new LinkedHashSet<>();
     if (q == null || q.isBlank()) return ids;
     String t = q.strip();
-    repo.productByBarcode(t).ifPresent(ids::add);
+    productOf(t).ifPresent(ids::add);
     if (t.matches("\\d{1,6}")) repo.findByPlu(normalizePlu(t)).map(ProductPos::productId).ifPresent(ids::add);
     return ids;
   }

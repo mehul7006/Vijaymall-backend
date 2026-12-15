@@ -254,7 +254,7 @@ class LabelServiceTest {
 
   @Test void aLabelThatDoesNotFitIsRefusedWithTheNeededHeight() {
     var f = new LabelFields(true, NameLanguage.BOTH, true, true, true, false, false, false, false, 7, Alignment.CENTER);
-    when(templates.get(LabelTestData.TEMPLATE_ID)).thenReturn(new LabelTemplate(LabelTestData.TEMPLATE_ID, "tiny", Kind.THERMAL, 50, 20, 1, 1, 0, 0, 0, 0, BarcodeType.EAN13, f, false));
+    when(templates.get(LabelTestData.TEMPLATE_ID)).thenReturn(new LabelTemplate(LabelTestData.TEMPLATE_ID, "tiny", Kind.THERMAL, 50, 14, 1, 1, 0, 0, 0, 0, BarcodeType.EAN13, f, false));
     assertThatThrownBy(() -> service.print(req(Mode.PDF, 1, rice), actor)).isInstanceOf(ApiException.class).hasMessageContaining("does not fit");
   }
 

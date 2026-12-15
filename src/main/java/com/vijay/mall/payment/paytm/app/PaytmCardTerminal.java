@@ -53,7 +53,8 @@ public class PaytmCardTerminal implements CardTerminal {
   @Override
   public Session requestPayment(Request r) {
     PaymentTerminalEntity t = machine(r);
-    return session(payments.start(r.actor(), idemKey(r.reference()), t.id, r.amountPaise(), r.reference()));
+    return session(r.payMode() == null ? payments.start(r.actor(), idemKey(r.reference()), t.id, r.amountPaise(), r.reference())
+        : payments.start(r.actor(), idemKey(r.reference()), t.id, r.amountPaise(), r.reference(), r.payMode()));
   }
 
   private PaymentTerminalEntity machine(Request r) {

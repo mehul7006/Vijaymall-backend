@@ -68,8 +68,14 @@ public interface CardTerminal {
    * @param reference the till's reference, unique per payment attempt
    * @param moneyAccountId the account of the chosen channel, or null
    * @param terminalId the channel's terminal id, or null
+   * @param payMode how the customer wants to pay, {@code CARD} or {@code UPI}; null = let the machine offer everything
    */
-  record Request(UUID actor, long amountPaise, String reference, UUID moneyAccountId, String terminalId) {}
+  record Request(UUID actor, long amountPaise, String reference, UUID moneyAccountId, String terminalId, String payMode) {
+    /** A payment for which the customer chooses card or QR on the machine. */
+    public Request(UUID actor, long amountPaise, String reference, UUID moneyAccountId, String terminalId) {
+      this(actor, amountPaise, reference, moneyAccountId, terminalId, null);
+    }
+  }
 
   /**
    * A paid session used on a counter bill.

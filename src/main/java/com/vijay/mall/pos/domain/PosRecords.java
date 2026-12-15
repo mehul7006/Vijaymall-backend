@@ -89,17 +89,18 @@ public final class PosRecords {
      * One stored line of a bill, money in paise: gross, discount, net and the GST split, plus how many units have
      * been returned so far. {@code qty} is pieces, or grams for a weighed item. {@code couponSharePaise} is the part of the coupon
      * discount that fell on this line (0 when the coupon did not cover it); it is already inside {@code discountPaise}.
+     * {@code mrpPaise} is the printed price of one unit (or one kg) when it was sold; null for bills from before it was kept.
      */
     public record SaleItemRecord(UUID id, UUID productId, String name, SoldBy soldBy, int qty, long unitPricePaise,
                                  long linePaise, long discountPaise, long netPaise, @GstRateJson BigDecimal gstPercent, String hsn,
                                  long taxablePaise, long cgstPaise, long sgstPaise, int returnedQty, long couponSharePaise,
-                                 @JsonIgnore Long costPaise) {
+                                 @JsonIgnore Long costPaise, Long mrpPaise) {
         /** A line with a coupon share but no known stock cost (bills from before stock lots, tests). */
         public SaleItemRecord(UUID id, UUID productId, String name, SoldBy soldBy, int qty, long unitPricePaise,
                               long linePaise, long discountPaise, long netPaise, @GstRateJson BigDecimal gstPercent, String hsn,
                               long taxablePaise, long cgstPaise, long sgstPaise, int returnedQty, long couponSharePaise) {
             this(id, productId, name, soldBy, qty, unitPricePaise, linePaise, discountPaise, netPaise, gstPercent, hsn,
-                taxablePaise, cgstPaise, sgstPaise, returnedQty, couponSharePaise, null);
+                taxablePaise, cgstPaise, sgstPaise, returnedQty, couponSharePaise, null, null);
         }
 
         /** A line with no coupon share (no coupon, or one that did not cover it) and no known stock cost. */
@@ -107,7 +108,7 @@ public final class PosRecords {
                               long linePaise, long discountPaise, long netPaise, @GstRateJson BigDecimal gstPercent, String hsn,
                               long taxablePaise, long cgstPaise, long sgstPaise, int returnedQty) {
             this(id, productId, name, soldBy, qty, unitPricePaise, linePaise, discountPaise, netPaise, gstPercent, hsn,
-                taxablePaise, cgstPaise, sgstPaise, returnedQty, 0, null);
+                taxablePaise, cgstPaise, sgstPaise, returnedQty, 0, null, null);
         }
 
         /** Units that can still be returned: sold minus already returned. */

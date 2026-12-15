@@ -27,8 +27,11 @@ public class PosTerminalController {
   /** Creates the controller. */
   public PosTerminalController(TerminalService terminal) { this.terminal = terminal; }
 
-  /** Request body of a new terminal payment; {@code moneyAccountId} is the chosen channel's account (the machine to use). */
-  public record StartBody(long amountPaise, String reference, UUID moneyAccountId) {}
+  /**
+   * Request body of a new terminal payment; {@code moneyAccountId} is the chosen channel's account (the machine to use). {@code mode}
+   * (CARD or UPI, optional) makes a Paytm machine open at the card screen or show the QR with the amount straight away.
+   */
+  public record StartBody(long amountPaise, String reference, UUID moneyAccountId, String mode) {}
 
   /** Request body of the cashier's confirmation. */
   public record ConfirmBody(String approvalCode, String rrn) {}
@@ -42,7 +45,7 @@ public class PosTerminalController {
   @ResponseStatus(HttpStatus.CREATED)
   public SessionView start(@RequestHeader(value = "Idempotency-Key", required = false) String key, @RequestBody StartBody b) {
     String reference = (b.reference() == null || b.reference().isBlank()) && key != null && !key.isBlank() ? "KEY-" + AdminOps.fingerprint(key).substring(0, 24) : b.reference();
-    return terminal.request(CurrentUser.id(), b.amountPaise(), reference, b.moneyAccountId());
+    return terminal.request(CurrentUser.id(), b.amountPaise(), reference, b.moneyAccountId(), b.mode());
   }
 
   /** The session as it stands; poll it until state is not PENDING. */

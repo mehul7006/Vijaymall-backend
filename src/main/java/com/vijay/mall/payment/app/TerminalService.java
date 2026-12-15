@@ -16,6 +16,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -118,6 +119,13 @@ public class TerminalService {
    *     a payment waiting; 422 {@code TERMINAL_REJECTED}; 503 {@code TERMINAL_NOT_CONFIGURED}
    */
   public SessionView request(UUID actor, long amountPaise, String reference, UUID moneyAccountId) {
+    return request(actor, amountPaise, reference, moneyAccountId, null);
+  }
+
+  /** The same, for a customer who already said how they pay: {@code payMode} is CARD or UPI, or null when not known. */
+  public SessionView request(UUID actor, long amountPaise, String reference, UUID moneyAccountId, String payMode) {
+    String way = payMode == null || payMode.isBlank() ? null : payMode.strip().toUpperCase(Locale.ROOT);
+    if (way != null && !way.equals("CARD") && !way.equals("UPI")) throw ApiException.validation("mode", "CARD or UPI");
     if (amountPaise <= 0 || amountPaise > MAX_PAISE) throw ApiException.validation("amountPaise", "must be between 1 and " + MAX_PAISE);
     String ref = reference == null || reference.isBlank() ? "TP-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12) : reference.strip();
     if (ref.length() > 60) throw ApiException.validation("reference", "at most 60 characters");
@@ -131,7 +139,7 @@ public class TerminalService {
       }
       return view(existing.get());
     }
-    Session s = t.requestPayment(new Request(actor, amountPaise, ref, account, channel == null || channel.identifier().isEmpty() ? null : channel.identifier()));
+    Session s = t.requestPayment(new Request(actor, amountPaise, ref, account, channel == null || channel.identifier().isEmpty() ? null : channel.identifier(), way));
     if (s.id() != null) {
       if (s.detail().amountPaise() != amountPaise) {
         throw ApiException.conflict("REFERENCE_REUSED", "This reference was used for another payment", Map.of("fields", Map.of("reference", "already used")));
