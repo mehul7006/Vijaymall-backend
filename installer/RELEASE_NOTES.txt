@@ -1,8 +1,3 @@
-- New: packed-goods labels like the walnut sticker: PKD, BEST BEFORE, MRP, BATCH, PURE VEG / NON VEG, barcode, "Repacked By", Mo.no, FSSAI licence, shop logo and the price. MRP and selling price print biggest.
-- New in Shop settings: FSSAI licence no. and Area. Labels take shop name, area, phone, FSSAI and logo from there.
-- New: "Packed on (PKD)" date on each purchase line. Labels print batch, PKD and expiry of the newest purchase; each purchase keeps its own dates.
-- New: Pure veg / Non veg mark per item on the label print screen.
-- New: switches in the label template for veg mark, Repacked By, mobile, FSSAI and logo, with a live preview of the sticker at the chosen size.
-- New: "Barcode on labels": the product barcode, or a new barcode per batch made of the parts the admin picks (product code, variant, batch, expiry, packed on, MRP). Scanning checks the batch code first, then the old barcodes.
-- Labels print through "Label printer (exact size)": upright, one label on one sticker, barcode straight.
-- Printed bill: less blank paper before and after the bill.
+- New: GST monthly computation (Admin, More, GST monthly computation): purchases and sales by GST rate with taxable, SGST, CGST, IGST, cess and net, the summary and credited tax.
+- Download it as an Excel file for your CA in one click, or e-mail it to the CA straight away.
+- New switch: e-mail last month's file to the CA on the 1st of every month at 7 AM. Off by default; the admin turns it on or off. Needs the shop's e-mail (SMTP) settings.

@@ -412,6 +412,12 @@ public final class Settings {
   /** Two-digit prefix of the scale-printer labels. */
   public static final Def BARCODE_VARIABLE_MEASURE_PREFIX = text("barcode.variableMeasure.prefix", Group.BARCODE, "Prefix of scale-printer labels",
       "Two digits from 20 to 29, the prefix your scale prints.", "barcode.variableMeasure.prefix", "22", 2);
+  /** E-mail address of the shop's CA, who gets the monthly GST computation. */
+  public static final Def GST_REPORT_CA_EMAIL = text("gstReport.caEmail", Group.GST, "CA's e-mail for the GST computation",
+      "The monthly GST computation (Excel) is sent here. Needs the e-mail (SMTP) settings.", "gstReport.caEmail", "", 200);
+  /** Whether last month's GST computation is e-mailed on the 1st. */
+  public static final Def GST_REPORT_AUTO_SEND = flag("gstReport.autoSend", Group.GST, "E-mail the GST computation every month",
+      "On the 1st of every month at 7 AM the server e-mails last month's GST computation to the CA's address.", "gstReport.autoSend", "false");
   /** Which barcode labels carry: the product's own or one per batch. */
   public static final Def BARCODE_LABEL_CODE = choice("barcode.labelCode", Group.BARCODE, "Barcode on labels",
       "PRODUCT: the product's own barcode (the same on every batch). BATCH: a code made per batch from the parts below, printed as "
@@ -462,7 +468,7 @@ public final class Settings {
       LOG_RETENTION_DAYS, DELIVERY_FEE, DELIVERY_FREE_ABOVE, POS_CASHIER_RETURN_DAYS, POS_CASHIER_DISCOUNT_PERCENT, POS_REQUIRE_OPEN_SHIFT,
       GST_ROUND_OFF, PURCHASE_GST_MODE, INVENTORY_LOT_CROSS_POLICY, INVENTORY_COSTING_METHOD, INVENTORY_EXPIRY_ALERT_DAYS, INVENTORY_AUTO_WRITE_OFF,
       CLIENT_IP_HEADER, CACHE_ENABLED, COUPON_ALLOW_ON_FLASH, RETURNS_COUPON_POLICY,
-      BARCODE_STORE_PREFIX, BARCODE_VARIABLE_MEASURE_ENABLED, BARCODE_VARIABLE_MEASURE_PREFIX, BARCODE_LABEL_CODE, BARCODE_LABEL_CODE_PARTS, LABEL_DPI);
+      BARCODE_STORE_PREFIX, BARCODE_VARIABLE_MEASURE_ENABLED, BARCODE_VARIABLE_MEASURE_PREFIX, GST_REPORT_CA_EMAIL, GST_REPORT_AUTO_SEND, BARCODE_LABEL_CODE, BARCODE_LABEL_CODE_PARTS, LABEL_DPI);
 
   /** Every setting: the fixed ones followed by one cache lifetime per cache. */
   public static final List<Def> ALL = Stream.concat(BASE.stream(), CACHE_TTLS.stream()).toList();
