@@ -19,7 +19,7 @@ class ReferralIT extends IntegrationTestBase {
   void stock() { restock("Basmati Rice", 30); }
 
   @AfterEach
-  void off() { jdbc.update("update referral_setting set enabled = false, referrer_coins = 50, referee_coins = 25, min_order_paise = 20000, max_per_month = 10, join_days = 7, welcome_coins = 0"); }
+  void off() { jdbc.update("update referral_setting set enabled = false, referrer_coins = 50, referee_coins = 25, min_order_paise = 20000, max_per_month = 10, join_days = 7, welcome_coins = 0, require_first_order = true"); }
 
   private void settings(boolean on, int referrer, int referee, long minOrder, int maxPerMonth) {
     var r = call(HttpMethod.PUT, "/api/v1/admin/referral/settings", adminToken(),
@@ -156,6 +156,30 @@ class ReferralIT extends IntegrationTestBase {
     deliveredOrder(viaLink, 2);
     assertThat(get("/api/v1/referral", friend).getBody()).containsEntry("pendingCoins", 60).containsEntry("coinsEarned", 60);
     assertThat(get("/api/v1/referral", viaLink).getBody()).containsEntry("myPendingCoins", 0);
+  }
+
+  @Test
+  void withTheFirstOrderRuleOffBothGetTheirCoinsAtSignUp() {
+    var r = call(HttpMethod.PUT, "/api/v1/admin/referral/settings", adminToken(), Map.of("enabled", true, "referrerCoins", 40, "refereeCoins", 15,
+        "minOrderPaise", 0, "maxPerMonth", 0, "joinDays", 7, "welcomeCoins", 5, "requireFirstOrder", false), null);
+    assertThat(r.getBody()).containsEntry("requireFirstOrder", false);
+    String friend = token(freshEmail());
+    String code = (String) get("/api/v1/referral", friend).getBody().get("code");
+    String newbie = token(freshEmail());
+    int f0 = coins(friend), n0 = coins(newbie);
+    var applied = post("/api/v1/referral/apply", newbie, Map.of("code", code));
+    assertThat(applied.getBody()).containsEntry("appliedStatus", "REWARDED").containsEntry("myPendingCoins", 0).containsEntry("requireFirstOrder", false);
+    assertThat(coins(friend) - f0).isEqualTo(40);
+    assertThat(coins(newbie) - n0).isEqualTo(5 + 15); // welcome + the friend's coins, no order needed
+    deliveredOrder(newbie, 2); // a later order gives nothing more
+    assertThat(coins(friend) - f0).isEqualTo(40);
+    // switched back on: the next friend waits for the first order again
+    call(HttpMethod.PUT, "/api/v1/admin/referral/settings", adminToken(), Map.of("enabled", true, "referrerCoins", 40, "refereeCoins", 15,
+        "minOrderPaise", 0, "maxPerMonth", 0, "joinDays", 7, "welcomeCoins", 0, "requireFirstOrder", true), null);
+    String second = token(freshEmail());
+    post("/api/v1/referral/apply", second, Map.of("code", code));
+    assertThat(coins(friend) - f0).isEqualTo(40);
+    assertThat(get("/api/v1/referral", second).getBody()).containsEntry("appliedStatus", "PENDING");
   }
 
   @Test

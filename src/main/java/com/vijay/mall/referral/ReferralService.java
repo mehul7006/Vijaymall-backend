@@ -43,12 +43,15 @@ public class ReferralService {
 
   /** What the admin sets. */
   public record ReferralSettings(boolean enabled, int referrerCoins, int refereeCoins, long minOrderPaise, int maxPerMonth, int joinDays,
-                                 int welcomeCoins) {}
+                                 int welcomeCoins, Boolean requireFirstOrder) {
+    /** True unless the admin switched the first-order rule off (an older client that does not send it keeps it on). */
+    public boolean firstOrderNeeded() { return requireFirstOrder == null || requireFirstOrder; }
+  }
 
   /** A customer's own view. {@code appliedCode} is the friend's code they entered, if any. */
   public record MyReferral(boolean enabled, String code, int referrerCoins, int refereeCoins, long minOrderPaise, int joinDays,
                            int invited, int rewarded, int coinsEarned, String appliedCode, String appliedStatus, boolean canApply,
-                           int welcomeCoins, int pendingCoins, int myPendingCoins) {}
+                           int welcomeCoins, int pendingCoins, int myPendingCoins, boolean requireFirstOrder) {}
 
   /** One referral, for the admin. */
   public record ReferralRow(UUID id, String referrer, String referee, String code, String status, String source, int referrerCoins,
@@ -70,9 +73,9 @@ public class ReferralService {
   // ---------- settings ----------
   /** The admin's settings. */
   public ReferralSettings settings() {
-    return jdbc.sql("select enabled, referrer_coins, referee_coins, min_order_paise, max_per_month, join_days, welcome_coins from referral_setting where id = 1")
+    return jdbc.sql("select enabled, referrer_coins, referee_coins, min_order_paise, max_per_month, join_days, welcome_coins, require_first_order from referral_setting where id = 1")
         .query((r, n) -> new ReferralSettings(r.getBoolean("enabled"), r.getInt("referrer_coins"), r.getInt("referee_coins"), r.getLong("min_order_paise"),
-            r.getInt("max_per_month"), r.getInt("join_days"), r.getInt("welcome_coins")))
+            r.getInt("max_per_month"), r.getInt("join_days"), r.getInt("welcome_coins"), r.getBoolean("require_first_order")))
         .single();
   }
 
@@ -87,9 +90,9 @@ public class ReferralService {
     if (s.welcomeCoins() < 0 || s.welcomeCoins() > 100_000) throw ApiException.validation("welcomeCoins", "0 to 100000");
     jdbc.sql("""
             update referral_setting set enabled = :e, referrer_coins = :rc, referee_coins = :ec, min_order_paise = :m, max_per_month = :x,
-              join_days = :d, welcome_coins = :w, updated_at = :now where id = 1""")
+              join_days = :d, welcome_coins = :w, require_first_order = :fo, updated_at = :now where id = 1""")
         .param("e", s.enabled()).param("rc", s.referrerCoins()).param("ec", s.refereeCoins()).param("m", s.minOrderPaise())
-        .param("x", s.maxPerMonth()).param("d", s.joinDays()).param("w", s.welcomeCoins()).param("now", java.sql.Timestamp.from(clock.instant())).update();
+        .param("x", s.maxPerMonth()).param("d", s.joinDays()).param("w", s.welcomeCoins()).param("fo", s.firstOrderNeeded()).param("now", java.sql.Timestamp.from(clock.instant())).update();
     audit.log(actor, "UPDATE", "referral_setting", null, s.toString());
     return settings();
   }
@@ -99,7 +102,7 @@ public class ReferralService {
   @Transactional
   public MyReferral mine(UUID userId) {
     ReferralSettings s = settings();
-    if (!s.enabled()) return new MyReferral(false, "", 0, 0, 0, 0, 0, 0, 0, "", "", false, 0, 0, 0);
+    if (!s.enabled()) return new MyReferral(false, "", 0, 0, 0, 0, 0, 0, 0, "", "", false, 0, 0, 0, true);
     String code = codeOf(userId);
     var counts = jdbc.sql("""
             select count(*) invited, count(*) filter (where status = 'REWARDED') rewarded, coalesce(sum(referrer_coins), 0) coins
@@ -111,7 +114,7 @@ public class ReferralService {
     return new MyReferral(true, code, s.referrerCoins(), s.refereeCoins(), s.minOrderPaise(), s.joinDays(), counts[0], counts[1], counts[2],
         applied.map(a -> a[0]).orElse(""), applied.map(a -> a[1]).orElse(""), canApply, s.welcomeCoins(),
         (counts[0] - counts[1]) * s.referrerCoins(), // pending: comes when the friends' first orders are delivered, at today's numbers
-        applied.isPresent() && "PENDING".equals(applied.get()[1]) ? s.refereeCoins() : 0);
+        applied.isPresent() && "PENDING".equals(applied.get()[1]) ? s.refereeCoins() : 0, s.firstOrderNeeded());
   }
 
   /**
@@ -146,6 +149,7 @@ public class ReferralService {
         .param("id", id).param("e", userId).param("r", referrer).param("c", code).param("s", source).param("w", s.welcomeCoins())
         .param("now", java.sql.Timestamp.from(clock.instant())).update();
     wallet.creditReferral(userId, s.welcomeCoins(), null, "referral:welcome:" + id);
+    if (!s.firstOrderNeeded()) give(s, id, referrer, userId, null); // the admin turned the first-order rule off: both get their coins now
     log.info("Referral code applied referee={} referrer={} source={} welcome={}", userId, referrer, source, s.welcomeCoins());
     return mine(userId);
   }
@@ -209,6 +213,12 @@ public class ReferralService {
     if (done.isEmpty() || !done.getFirst().equals(orderId)) return false;
     long total = jdbc.sql("select total_paise from orders where id = :o").param("o", orderId).query(Long.class).single();
     if (total < s.minOrderPaise()) return false;
+    give(s, id, referrer, refereeId, orderId);
+    return true;
+  }
+
+  /** Gives both sides their coins for one referral (the friend's always; the sharer's within the monthly limit) and marks it rewarded. */
+  private void give(ReferralSettings s, UUID id, UUID referrer, UUID refereeId, UUID orderId) {
     int referrerCoins = s.referrerCoins();
     if (s.maxPerMonth() > 0) {
       YearMonth m = YearMonth.now(clock.withZone(SHOP));
@@ -224,7 +234,6 @@ public class ReferralService {
         .param("o", orderId).param("rc", referrerCoins).param("ec", s.refereeCoins()).param("now", java.sql.Timestamp.from(clock.instant()))
         .param("id", id).update();
     log.info("Referral rewarded id={} referrer={} coins={} referee={} coins={}", id, referrer, referrerCoins, refereeId, s.refereeCoins());
-    return true;
   }
 
   // ---------- the admin's list ----------
