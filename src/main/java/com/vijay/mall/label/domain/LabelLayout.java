@@ -57,10 +57,95 @@ public final class LabelLayout {
    * 84 stickers) is laid out tighter: the pack size follows the name, and MRP and price share a line.
    */
   public static Layout layout(LabelTemplate t, LabelData d) {
-    Layout normal = stacked(t, d);
+    if (t.widthMm() >= DETAILED_MIN_WIDTH_MM && t.heightMm() >= DETAILED_MIN_HEIGHT_MM) {
+      Layout detailed = detailed(t, d);
+      if (detailed.fits()) return detailed;
+    }
+    Layout full = stacked(t, d, true);
+    if (full.fits()) return full;
+    Layout normal = stacked(t, d, false);
     if (normal.fits()) return normal;
     Layout tight = compact(t, d);
     return tight.fits() ? tight : normal;
+  }
+
+  /** Smallest label that gets the two-column layout with the shop details (the 100 x 50 mm roll and the like). */
+  static final double DETAILED_MIN_WIDTH_MM = 70;
+  /** The same, height. */
+  static final double DETAILED_MIN_HEIGHT_MM = 38;
+  private static final DateTimeFormatter FULL_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.ROOT);
+
+  /**
+   * A large label laid out like a packed-goods sticker: the name and pack size across the top; packing date, best before, MRP and batch
+   * on the left with the veg mark and the barcode on the right; then "Repacked By", mobile and FSSAI lines; at the bottom the logo
+   * beside the MRP and the selling price, both bigger than everything else so the customer sees the saving at a glance.
+   */
+  private static Layout detailed(LabelTemplate t, LabelData d) {
+    LabelFields f = t.fields();
+    double pad = 2;
+    double usableW = t.widthMm() - 2 * pad;
+    double body = Math.max(6, Math.min(f.fontSize(), 8.5 * t.heightMm() / 50));
+    List<LabelElement> out = new ArrayList<>();
+    double y = pad;
+    boolean repacked = f.repackedBy() && notBlank(d.repackedBy());
+    if (f.shopName() && notBlank(d.shopName()) && !repacked) y = line(out, pad, y, usableW, d.shopName(), body, true, Alignment.CENTER);
+    NameLanguage lang = f.productName();
+    String pack = f.packSize() && notBlank(d.packSize()) ? d.packSize().strip() : "";
+    boolean english = lang == NameLanguage.EN || lang == NameLanguage.BOTH || (lang == NameLanguage.GU && blank(d.nameGu()));
+    if (english) {
+      y = line(out, pad, y, usableW, withPack(d.nameEn(), pack, body + 2, usableW, false).toUpperCase(Locale.ROOT), body + 2, true, Alignment.CENTER);
+      pack = "";
+    }
+    if ((lang == NameLanguage.GU || lang == NameLanguage.BOTH) && notBlank(d.nameGu())) {
+      y = line(out, pad, y, usableW, withPack(d.nameGu(), pack, body + 1, usableW, true), body + 1, false, Alignment.CENTER);
+      pack = "";
+    }
+    if (!pack.isEmpty()) y = line(out, pad, y, usableW, pack, body, false, Alignment.CENTER);
+    y += 0.6;
+
+    // left: the details, label and value in two columns; right: veg mark and barcode
+    double leftW = usableW * 0.54, rightX = pad + leftW + 1, rightW = usableW - leftW - 1;
+    List<String[]> rows = new ArrayList<>();
+    if (f.packedOn() && d.packedOn() != null) rows.add(new String[] {"PKD", FULL_DATE.format(d.packedOn())});
+    if (f.bestBefore() && d.bestBefore() != null) rows.add(new String[] {"BEST BEFORE", FULL_DATE.format(d.bestBefore())});
+    if (f.batchNo() && notBlank(d.batchNo())) rows.add(new String[] {"BATCH", d.batchNo().strip()});
+    if (f.pricePerUnit() && notBlank(d.pricePerUnit())) rows.add(new String[] {"RATE", d.pricePerUnit()});
+    double labelW = Math.min(leftW * 0.48, "BEST BEFORE ".length() * body * MM_PER_PT * 0.6);
+    double top = y, left = y;
+    for (String[] r : rows) {
+      line(out, pad, left, labelW, r[0], body, false, Alignment.LEFT);
+      left = line(out, pad + labelW, left, leftW - labelW, ": " + r[1], body, false, Alignment.LEFT);
+    }
+    double right = top;
+    if (f.foodMark() && notBlank(d.foodMark())) {
+      right = line(out, rightX, right, rightW, "VEG".equals(d.foodMark()) ? "PURE VEG" : "NON VEG", body - 1, true, Alignment.RIGHT);
+    }
+    boolean qr = t.barcodeType() == BarcodeType.QR;
+    double codeH = Math.max(qr ? MIN_QR_MM : MIN_LINEAR_MM, Math.min(MAX_LINEAR_MM, Math.max(left - right, 11)));
+    double codeW = qr ? codeH : t.barcodeType() == BarcodeType.EAN13 ? Math.min(rightW, EAN_WIDTH_MM) : rightW;
+    if (qr && codeW > rightW) codeW = codeH = rightW;
+    out.add(new LabelElement.Barcode(rightX + (rightW - codeW) / 2, right, codeW, codeH, t.barcodeType(), d.barcodePayload(), !qr));
+    y = Math.max(left, right + codeH) + 0.8;
+
+    // the shop: who packed it, mobile, licence
+    if (repacked) y = line(out, pad, y, usableW, "Repacked By : " + d.repackedBy().strip(), body, true, Alignment.CENTER);
+    if (f.mobile() && notBlank(d.mobile())) y = line(out, pad, y, usableW, "Mo.no : " + d.mobile().strip(), body, false, Alignment.CENTER);
+    if (f.fssai() && notBlank(d.fssai())) y = line(out, pad, y, usableW, "Fssai Lic no. " + d.fssai().strip(), body - 0.5, false, Alignment.CENTER);
+
+    // the logo, then MRP and selling price in big letters (the price the biggest)
+    boolean logo = f.logo() && d.logo() != null;
+    double logoW = logo ? usableW * 0.26 : 0;
+    double textX = pad + logoW, textW = usableW - logoW;
+    double block = y;
+    if (f.mrp() && d.mrpPaise() > 0) block = line(out, textX, block, textW, "MRP : " + money(d.mrpPaise()) + " /-", body * 1.5, true, Alignment.CENTER);
+    if (f.price()) block = line(out, textX, block, textW, money(d.pricePaise()) + " / only", body * 1.9, true, Alignment.CENTER);
+    double priceRow = block - y;
+    if (logo) {
+      double h = Math.max(priceRow, Math.min(10, t.heightMm() - pad - y));
+      out.add(new LabelElement.Logo(pad, y, logoW, h, d.logo()));
+      priceRow = Math.max(priceRow, h);
+    }
+    return new Layout(out, y + priceRow + pad, t.heightMm());
   }
 
   private static Layout compact(LabelTemplate t, LabelData d) {
@@ -107,7 +192,7 @@ public final class LabelLayout {
     return fit(name, pt, Math.max(0, widthMm - packMm), gujarati) + " " + pack;
   }
 
-  private static Layout stacked(LabelTemplate t, LabelData d) {
+  private static Layout stacked(LabelTemplate t, LabelData d, boolean shopLines) {
     LabelFields f = t.fields();
     double pad = PADDING_MM;
     double usableW = t.widthMm() - 2 * pad;
@@ -129,6 +214,14 @@ public final class LabelLayout {
     String dates = dateLine(f, d);
     if (!dates.isEmpty()) y = line(out, y, usableW, dates, base, false, f.alignment());
     if (f.batchNo() && notBlank(d.batchNo())) y = line(out, y, usableW, "Batch " + d.batchNo().strip(), base, false, f.alignment());
+    if (shopLines) {
+      if (f.foodMark() && notBlank(d.foodMark())) {
+        y = line(out, y, usableW, "VEG".equals(d.foodMark()) ? "PURE VEG" : "NON VEG", base, true, f.alignment());
+      }
+      if (f.repackedBy() && notBlank(d.repackedBy())) y = line(out, y, usableW, "Repacked By : " + d.repackedBy().strip(), base, false, f.alignment());
+      if (f.mobile() && notBlank(d.mobile())) y = line(out, y, usableW, "Mo.no : " + d.mobile().strip(), base, false, f.alignment());
+      if (f.fssai() && notBlank(d.fssai())) y = line(out, y, usableW, "Fssai Lic no. " + d.fssai().strip(), base, false, f.alignment());
+    }
     if (!out.isEmpty()) y += 0.5;
     return withBarcode(t, d, out, y, pad, usableW, MIN_LINEAR_MM);
   }

@@ -20,7 +20,8 @@ public class ShopSettingRepository {
     ShopSettingEntity e = jpa.findById(1).orElseThrow();
     return new ShopSetting(e.shopName, e.address, e.phone, e.gstin, e.stateCode, e.upiId, e.invoicePrefix,
         e.receiptFooter, e.weighedPrefix, WeighedMode.valueOf(e.weighedMode), e.promise == null ? "" : e.promise,
-        e.details == null ? "" : e.details, nz(e.shortName), nz(e.shopNameGu), nz(e.addressGu), nz(e.promiseGu), nz(e.detailsGu));
+        e.details == null ? "" : e.details, nz(e.shortName), nz(e.shopNameGu), nz(e.addressGu), nz(e.promiseGu), nz(e.detailsGu),
+        nz(e.fssaiLicence), nz(e.area));
   }
 
   /** Overwrites the shop settings. */
@@ -37,6 +38,8 @@ public class ShopSettingRepository {
     e.addressGu = nz(s.addressGu());
     e.promiseGu = nz(s.promiseGu());
     e.detailsGu = nz(s.detailsGu());
+    e.fssaiLicence = nz(s.fssaiLicence());
+    e.area = nz(s.area());
     e.gstin = s.gstin();
     e.stateCode = s.stateCode();
     e.upiId = s.upiId();

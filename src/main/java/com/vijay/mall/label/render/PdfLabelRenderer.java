@@ -8,13 +8,17 @@ import com.vijay.mall.label.domain.LabelTemplate.Kind;
 import com.vijay.mall.label.domain.PrintJob;
 import com.vijay.mall.label.domain.RollLayout;
 import com.vijay.mall.label.domain.SheetLayout;
+import java.awt.Color;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import javax.imageio.ImageIO;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -133,6 +137,7 @@ public class PdfLabelRenderer {
           switch (e) {
             case LabelElement.Text x -> text(doc, cs, x, h, x.bold() ? bold : regular, pictures);
             case LabelElement.Barcode b -> barcode(cs, b, h, regular);
+            case LabelElement.Logo l -> logo(doc, cs, l, h, pictures);
           }
         }
       }
@@ -140,6 +145,30 @@ public class PdfLabelRenderer {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /** The shop logo in grey (thermal paper prints black only), fitted in its box with its proportions kept and centred there. */
+  private static void logo(PDDocument doc, PDPageContentStream cs, LabelElement.Logo l, double heightPt, Map<String, PDImageXObject> pictures)
+      throws IOException {
+    PDImageXObject image = pictures.get("logo");
+    if (image == null) {
+      BufferedImage src = l.picture() == null ? null : ImageIO.read(new ByteArrayInputStream(l.picture()));
+      if (src == null) return; // not a picture: the label goes without it
+      BufferedImage grey = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_BYTE_GRAY);
+      Graphics2D g = grey.createGraphics();
+      g.setColor(Color.WHITE);
+      g.fillRect(0, 0, src.getWidth(), src.getHeight());
+      g.drawImage(src, 0, 0, null);
+      g.dispose();
+      image = LosslessFactory.createFromImage(doc, grey);
+      pictures.put("logo", image);
+    }
+    double boxW = l.widthMm() * PT_PER_MM, boxH = l.heightMm() * PT_PER_MM;
+    double scale = Math.min(boxW / image.getWidth(), boxH / image.getHeight());
+    double w = image.getWidth() * scale, hh = image.getHeight() * scale;
+    double x = l.xMm() * PT_PER_MM + (boxW - w) / 2;
+    double y = heightPt - l.yMm() * PT_PER_MM - boxH + (boxH - hh) / 2;
+    cs.drawImage(image, (float) x, (float) y, (float) w, (float) hh);
   }
 
   private void text(PDDocument doc, PDPageContentStream cs, LabelElement.Text t, double heightPt, PDFont font,

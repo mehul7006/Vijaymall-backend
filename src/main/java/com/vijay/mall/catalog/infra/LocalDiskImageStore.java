@@ -72,6 +72,18 @@ public class LocalDiskImageStore implements ImageStore {
   }
 
   @Override
+  public Optional<byte[]> read(String savedUrl) {
+    if (savedUrl == null || !SAVED.matcher(savedUrl).matches()) return Optional.empty();
+    Matcher m = saved(savedUrl);
+    Path big = root.resolve(m.group(1)).resolve(m.group(2) + "_1000." + m.group(3));
+    try {
+      return Files.isRegularFile(big) ? Optional.of(Files.readAllBytes(big)) : Optional.empty();
+    } catch (IOException e) {
+      return Optional.empty();
+    }
+  }
+
+  @Override
   public Optional<Icons> rebuildIcons(String savedUrl) {
     Matcher m = saved(savedUrl);
     Path big = root.resolve(m.group(1)).resolve(m.group(2) + "_1000." + m.group(3));

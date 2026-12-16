@@ -130,7 +130,10 @@ public class LabelTemplateService {
   }
 
   /** Checks a request and turns it into a template with the given id. */
-  LabelTemplate validate(Input in, UUID id) {
+  LabelTemplate validate(Input in, UUID id) { return validate(in, id, true); }
+
+  /** Checks a request; {@code requireFit} false lets a template whose sample label does not fit through (for the preview). */
+  LabelTemplate validate(Input in, UUID id, boolean requireFit) {
     String name = in.name() == null ? "" : in.name().strip();
     if (name.isEmpty() || name.length() > MAX_NAME) throw ApiException.validation("name", "1 to " + MAX_NAME + " characters");
     if (in.kind() == null) throw ApiException.validation("kind", "THERMAL or SHEET");
@@ -141,7 +144,7 @@ public class LabelTemplateService {
     LabelFields f = fields(in.fields());
     LabelTemplate t = in.kind() == Kind.THERMAL ? thermal(id, name, w, h, in, type, f) : sheet(id, name, w, h, in, type, f);
     LabelLayout.Layout layout = LabelLayout.layout(t, sample(t));
-    if (!layout.fits()) {
+    if (requireFit && !layout.fits()) {
       throw ApiException.validation("fields", String.format(Locale.ROOT,
           "these fields need about %.1f mm of height but a label %.0f x %.0f mm has %.1f mm; use fewer fields, a smaller font or a taller label",
           layout.neededMm(), w, h, layout.availableMm()));
@@ -161,7 +164,7 @@ public class LabelTemplateService {
     }
     if (in.pricePerUnit() && !in.price()) throw ApiException.validation("fields.pricePerUnit", "the price per unit needs the selling price (price) to be on");
     return new LabelFields(in.shopName(), in.productName(), in.packSize(), in.mrp(), in.price(), in.packedOn(), in.bestBefore(), in.batchNo(),
-        in.pricePerUnit(), font, in.alignment());
+        in.pricePerUnit(), font, in.alignment(), in.repackedBy(), in.mobile(), in.fssai(), in.foodMark(), in.logo());
   }
 
   /**

@@ -71,6 +71,7 @@ class LabelServiceTest {
   private GujaratiRenderer gujarati;
   private LabelService service;
   private final RuntimeSettings settings = mock(RuntimeSettings.class);
+  private final LabelShopDetails details = mock(LabelShopDetails.class);
   private final List<LabelHistoryRepository.Row> saved = new ArrayList<>();
 
   private static ProductData product(UUID id, String name, String nameGu, String pack, long mrp, long price) {
@@ -79,7 +80,7 @@ class LabelServiceTest {
 
   private LabelService build(GujaratiRenderer g) {
     return new LabelService(templates, catalog, posCatalog, generation, inventory, shopService(), lots, history, settings, g,
-        new PdfLabelRenderer(g), new TsplRenderer(g), new ZplRenderer(g), new EscPosRenderer(g), audit, Clock.fixed(Instant.parse("2026-11-09T10:00:00Z"), ZoneOffset.UTC));
+        new PdfLabelRenderer(g), new TsplRenderer(g), new ZplRenderer(g), new EscPosRenderer(g), audit, Clock.fixed(Instant.parse("2026-11-09T10:00:00Z"), ZoneOffset.UTC), details);
   }
 
   private ShopService shopService() {
@@ -211,7 +212,7 @@ class LabelServiceTest {
   @Test void mode_isRequired_andSheetsOnlyPrintAsPdfOrJson() {
     assertInvalid(new Request(LabelTestData.TEMPLATE_ID, List.of(new Item(rice, 1)), null, null, null, null, null), "mode");
     when(templates.get(LabelTestData.TEMPLATE_ID)).thenReturn(LabelTestData.sheet());
-    for (Mode m : new Mode[] {Mode.TSPL, Mode.ZPL, Mode.ESCPOS}) assertInvalid(req(m, 1, rice), "mode");
+    for (Mode m : new Mode[] {Mode.TSPL, Mode.ZPL, Mode.ESCPOS, Mode.WINDOWS}) assertInvalid(req(m, 1, rice), "mode");
     assertThat(service.print(req(Mode.PDF, 1, rice), actor).pages()).isEqualTo(1);
   }
 
@@ -273,6 +274,49 @@ class LabelServiceTest {
     assertThat(Mode.TSPL.contentType()).contains("text/plain");
     assertThat(Mode.PDF.filename()).isEqualTo("labels.pdf");
     assertThat(Mode.ESCPOS.contentType()).isEqualTo("application/octet-stream");
+  }
+
+  private static byte[] png() {
+    try {
+      var img = new java.awt.image.BufferedImage(40, 20, java.awt.image.BufferedImage.TYPE_INT_RGB);
+      var out = new java.io.ByteArrayOutputStream();
+      javax.imageio.ImageIO.write(img, "png", out);
+      return out.toByteArray();
+    } catch (java.io.IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+  }
+
+  @Test void roll100x50_printsEveryDetailOfThePurchaseAndTheShop_likeAPackedGoodsSticker() {
+    var f = new LabelFields(false, NameLanguage.EN, true, true, true, true, true, true, false, 14, Alignment.CENTER);
+    when(templates.get(LabelTestData.TEMPLATE_ID)).thenReturn(new LabelTemplate(LabelTestData.TEMPLATE_ID, "100x50", Kind.THERMAL, 100, 50, 1, 1, 0, 0, 0, 0, BarcodeType.EAN13, f, false));
+    when(details.shop()).thenReturn(new LabelShopDetails.Shop("VIJAY SUPER MALL, ODHAV", "9800000001", "10000000000001", png()));
+    when(details.marks(any())).thenReturn(Map.of(rice, "VEG"));
+    // nothing typed on the print screen: the newest purchase lot gives packing date, expiry and batch
+    when(lots.lotFor(rice)).thenReturn(Optional.of(new LabelLotSource.LotInfo(java.time.LocalDate.of(2026, 11, 2), java.time.LocalDate.of(2027, 11, 1), "VSM2027")));
+    String json = service.print(req(Mode.JSON, 1, rice), actor).json().toString();
+    assertThat(json).contains("PKD", ": 02/11/2026", "BEST BEFORE", ": 01/11/2027", "MRP : Rs 65.00 /-", "BATCH", ": VSM2027", "PURE VEG",
+        "Repacked By : VIJAY SUPER MALL, ODHAV", "Mo.no : 9800000001", "Fssai Lic no. 10000000000001", "Rs 59.00 / only", "type=logo", "type=barcode");
+    assertThat(service.print(req(Mode.PDF, 1, rice), actor).bytes()).isNotEmpty();
+    assertThat(service.print(req(Mode.TSPL, 1, rice), actor).bytes()).isNotEmpty(); // the logo is left out there
+
+    // the admin switches details off: they are not printed
+    var off = new LabelFields(false, NameLanguage.EN, true, true, true, true, true, true, false, 14, Alignment.CENTER, false, false, false, false, false);
+    when(templates.get(LabelTestData.TEMPLATE_ID)).thenReturn(new LabelTemplate(LabelTestData.TEMPLATE_ID, "100x50", Kind.THERMAL, 100, 50, 1, 1, 0, 0, 0, 0, BarcodeType.EAN13, off, false));
+    String less = service.print(req(Mode.JSON, 1, rice), actor).json().toString();
+    assertThat(less).contains("PKD", "Rs 59.00 / only").doesNotContain("Repacked", "Mo.no", "Fssai", "PURE VEG", "type=logo");
+  }
+
+  @Test void windows_onePictureAtTheStickerSizePerPrintedRow() {
+    var out = service.print(req(Mode.WINDOWS, 3, rice), actor);
+    assertThat(out.bytes()).isNull();
+    var j = out.json();
+    assertThat(j).containsKeys("widthMm", "heightMm", "dpi", "offsetXMm", "offsetYMm");
+    @SuppressWarnings("unchecked") var pages = (List<String>) j.get("pages");
+    assertThat(pages).hasSize(out.pages()).hasSize(3);
+    byte[] png = java.util.Base64.getDecoder().decode(pages.get(0));
+    assertThat(png).startsWith((byte) 0x89, (byte) 'P', (byte) 'N', (byte) 'G');
+    assertThat(pages.get(1)).isEqualTo(pages.get(0)); // copies are the same picture
   }
 
   @Test void gujarati_whenTheFontEngineIsMissing_printerModesAndPdfFailClearly_jsonStillWorks() {

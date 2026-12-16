@@ -33,7 +33,16 @@ public final class PosRecords {
     public record ShopSetting(String shopName, String address, String phone, String gstin, String stateCode,
                               String upiId, String invoicePrefix, String receiptFooter, String weighedPrefix,
                               WeighedMode weighedMode, String promise, String details, String shortName, String shopNameGu,
-                              String addressGu, String promiseGu, String detailsGu) {
+                              String addressGu, String promiseGu, String detailsGu, String fssaiLicence, String area) {
+        /** A shop setting without the label details (FSSAI licence and area). */
+        public ShopSetting(String shopName, String address, String phone, String gstin, String stateCode,
+                           String upiId, String invoicePrefix, String receiptFooter, String weighedPrefix,
+                           WeighedMode weighedMode, String promise, String details, String shortName, String shopNameGu,
+                           String addressGu, String promiseGu, String detailsGu) {
+            this(shopName, address, phone, gstin, stateCode, upiId, invoicePrefix, receiptFooter, weighedPrefix,
+                weighedMode, promise, details, shortName, shopNameGu, addressGu, promiseGu, detailsGu, "", "");
+        }
+
         /** A shop setting with the English texts only (no short name and no Gujarati texts). */
         public ShopSetting(String shopName, String address, String phone, String gstin, String stateCode,
                            String upiId, String invoicePrefix, String receiptFooter, String weighedPrefix,

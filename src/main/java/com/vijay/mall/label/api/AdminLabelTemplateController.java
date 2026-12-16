@@ -39,8 +39,13 @@ public class AdminLabelTemplateController {
 
   private final LabelTemplateService templates;
 
+  private final com.vijay.mall.label.app.LabelService labels;
+
   /** Creates the controller. */
-  public AdminLabelTemplateController(LabelTemplateService templates) { this.templates = templates; }
+  public AdminLabelTemplateController(LabelTemplateService templates, com.vijay.mall.label.app.LabelService labels) {
+    this.templates = templates;
+    this.labels = labels;
+  }
 
   /** Lists the templates, the three built-in ones first. */
   @GetMapping
@@ -49,6 +54,15 @@ public class AdminLabelTemplateController {
   }
 
   /** One template; 404 when unknown. */
+  /**
+   * How one label of this (unsaved) template looks, laid out exactly as a print would: with the item's data when {@code variantId} is
+   * given, else a sample packed item. Nothing is saved. Also lists shop details the switched-on lines need but Shop settings lacks.
+   */
+  @PostMapping("/preview")
+  public java.util.Map<String, Object> preview(@Valid @RequestBody TemplateBody b, @RequestParam(required = false) UUID variantId) {
+    return labels.preview(b.toInput(), variantId);
+  }
+
   @GetMapping("/{id}")
   public LabelTemplate get(@PathVariable UUID id) { return templates.get(id); }
 

@@ -39,6 +39,7 @@ public class EscPosRenderer {
         switch (e) {
           case LabelElement.Text x -> text(one, x, paperDots);
           case LabelElement.Barcode b -> barcode(one, b, paperDots);
+          case LabelElement.Logo l -> { } // pictures other than text are left to PDF and picture printing
         }
       }
       bytes(one, 0x0A, 0x1B, 0x64, 3, 0x1D, 0x56, 66, 0);

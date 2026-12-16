@@ -49,6 +49,7 @@ public class ZplRenderer {
           switch (e) {
             case LabelElement.Text x -> text(sb, x, job.dpi(), dx, dy);
             case LabelElement.Barcode b -> barcode(sb, b, job.dpi(), dx, dy);
+            case LabelElement.Logo l -> { } // pictures other than text are left to PDF and picture printing
           }
         }
       }

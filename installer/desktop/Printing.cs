@@ -1,5 +1,6 @@
 // Prints straight to a Windows printer, without the print dialog: receipts as text (through the printer's own driver, so any printer works and
-// Gujarati is drawn correctly), the bill with its logo and lines, and label files as raw printer commands (TSPL, ZPL, ESC/POS).
+// Gujarati is drawn correctly), the bill with its logo and lines, labels as pictures at the sticker size, and label files as raw printer
+// commands (TSPL, ZPL, ESC/POS).
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -139,7 +140,7 @@ namespace VijaySuperMall
         if (page.PaperSize.Width > 0 && page.PaperSize.Width <= RollWidth)
         {
           float unprintable = Math.Max(0, page.PaperSize.Height - page.PrintableArea.Height);
-          int length = (int)Math.Ceiling(height * scale / 0.254f + unprintable + 12);
+          int length = (int)Math.Ceiling(height * scale / 0.254f + unprintable + 2);   // ends on the frame line
           page.PaperSize = new PaperSize("Bill", page.PaperSize.Width, Math.Max(length, 200));
         }
 
@@ -268,6 +269,74 @@ namespace VijaySuperMall
     static extern bool EndPagePrinter(IntPtr printer);
     [DllImport("winspool.drv", SetLastError = true)]
     static extern bool WritePrinter(IntPtr printer, byte[] data, int count, out int written);
+
+    // Labels as pictures (one per row of the roll), each printed on a page exactly the size of the row (for example 100 x 50 mm), so
+    // the driver neither turns them sideways nor spreads one label over two stickers. Any label printer with a Windows driver works.
+    public static void PrintLabels(string printer, IDictionary<string, object> job, string toFile)
+    {
+      float width = Num(job, "widthMm"), height = Num(job, "heightMm");
+      float offX = Num(job, "offsetXMm"), offY = Num(job, "offsetYMm");
+      object[] pages = Items(job, "pages");
+      if (pages.Length == 0 || width <= 0 || height <= 0) throw new ArgumentException("Nothing to print.");
+      List<Image> pictures = new List<Image>();
+      try
+      {
+        Dictionary<string, Image> seen = new Dictionary<string, Image>();
+        foreach (object p in pages)
+        {
+          string b64 = Convert.ToString(p);
+          Image img;
+          if (!seen.TryGetValue(b64, out img))
+          {
+            img = Image.FromStream(new MemoryStream(Convert.FromBase64String(b64)));
+            seen[b64] = img;
+          }
+          pictures.Add(img);
+        }
+        using (PrintDocument doc = new PrintDocument())
+        {
+          doc.PrinterSettings.PrinterName = Check(printer);
+          doc.DocumentName = "Labels";
+          doc.PrintController = new StandardPrintController();
+          doc.OriginAtMargins = false;
+          if (toFile != null) { doc.PrinterSettings.PrintToFile = true; doc.PrinterSettings.PrintFileName = toFile; }
+          PageSettings page = doc.DefaultPageSettings;
+          page.Landscape = false;
+          page.Margins = new Margins(0, 0, 0, 0);
+          page.PaperSize = LabelPaper(doc.PrinterSettings, width, height);
+          int next = 0;
+          doc.PrintPage += delegate(object o, PrintPageEventArgs e)
+          {
+            Graphics g = e.Graphics;
+            g.PageUnit = GraphicsUnit.Millimeter;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;   // sharp bars: never blur the picture
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            // the picture's (0,0) is the paper's corner, not the corner of what the printer can reach
+            float x = offX - e.PageSettings.HardMarginX * 0.254f, y = offY - e.PageSettings.HardMarginY * 0.254f;
+            g.DrawImage(pictures[next], new RectangleF(x, y, width, height));
+            next++;
+            e.HasMorePages = next < pictures.Count;
+          };
+          doc.Print();
+        }
+      }
+      finally
+      {
+        foreach (Image i in new HashSet<Image>(pictures)) i.Dispose();
+      }
+    }
+
+    // The driver's own paper of this size when it has one (within 1.5 mm), else a paper made to measure.
+    static PaperSize LabelPaper(PrinterSettings s, float widthMm, float heightMm)
+    {
+      int w = (int)Math.Round(widthMm / 0.254f), h = (int)Math.Round(heightMm / 0.254f);
+      foreach (PaperSize p in s.PaperSizes)
+      {
+        if (p.Kind == PaperKind.Custom && p.Width == 0) continue;
+        if (Math.Abs(p.Width - w) <= 6 && Math.Abs(p.Height - h) <= 6) return p;
+      }
+      return new PaperSize("Label " + widthMm.ToString("0.#", CultureInfo.InvariantCulture) + " x " + heightMm.ToString("0.#", CultureInfo.InvariantCulture) + " mm", w, h);
+    }
 
     public static void PrintRaw(string printer, byte[] data, string title)
     {

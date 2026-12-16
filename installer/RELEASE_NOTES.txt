@@ -1,14 +1,8 @@
-- Configuration is hidden from the menus until the version number is tapped 7 times and the master password typed; it locks again by itself after 15 minutes.
-- Test buttons for SMS, e-mail, WhatsApp and Razorpay also need the master password.
-- Updates now come from the shop's own release page by themselves: no address to type.
-- New: automatic update every night at 3 AM. Switch it on in Admin, More, Version and updates. Off by default.
-- Fixed: Setup could freeze while closing the running server during an update.
-- New: shortcut keys. F1 cash, F2 UPI, F3 card machine, F4 udhar, F9 charge and more; Alt+1 to Alt+9 open pages. The admin changes every key under Settings, Shortcut keys.
-- Fixed: a connected Paytm machine is now also used for UPI (QR with the amount), not only for Card.
-- The till says clearly when the chosen card machine is not connected.
-- New printed bill: shop head, MRP and selling price of every item, total savings, GST table, terms, your own logo and help line. Dark print, with a setting for how dark.
-- Barcode scanner: on the POS page a scan goes on the bill wherever the cursor is, one after another, also right after a finished sale.
-- Label size buttons (3420, 10050, and the A4 sheets 84, 65, 48, 24). Labels print straight on the label printer, one label on one sticker.
-- Loose items: the counter asks for the weight every time. Choose kg or gram for each item. "Loose ..." in Grocery is set by itself.
-- Paytm machine: choosing Card or UPI sends the amount to the machine (QR or card screen) and finishes the bill when it is paid. Needs the merchant key and channel id from Paytm.
-- Cash: pressing Cash asks for the amount received, shows what to give back, and Enter or Done saves and prints the bill.
+- New: packed-goods labels like the walnut sticker: PKD, BEST BEFORE, MRP, BATCH, PURE VEG / NON VEG, barcode, "Repacked By", Mo.no, FSSAI licence, shop logo and the price. MRP and selling price print biggest.
+- New in Shop settings: FSSAI licence no. and Area. Labels take shop name, area, phone, FSSAI and logo from there.
+- New: "Packed on (PKD)" date on each purchase line. Labels print batch, PKD and expiry of the newest purchase; each purchase keeps its own dates.
+- New: Pure veg / Non veg mark per item on the label print screen.
+- New: switches in the label template for veg mark, Repacked By, mobile, FSSAI and logo, with a live preview of the sticker at the chosen size.
+- New: "Barcode on labels": the product barcode, or a new barcode per batch made of the parts the admin picks (product code, variant, batch, expiry, packed on, MRP). Scanning checks the batch code first, then the old barcodes.
+- Labels print through "Label printer (exact size)": upright, one label on one sticker, barcode straight.
+- Printed bill: less blank paper before and after the bill.
