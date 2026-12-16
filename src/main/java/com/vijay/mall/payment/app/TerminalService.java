@@ -59,6 +59,13 @@ public class TerminalService {
 
   private static final int SIMPLE_POLL_SECONDS = 3;
 
+  /** A machine payment nobody answers in this time is closed as EXPIRED, so the till is free for the next bill. */
+  public static final java.time.Duration NO_ANSWER = java.time.Duration.ofMinutes(5);
+
+  /** What the cashier reads on a payment closed for no answer. */
+  public static final String NO_ANSWER_TEXT =
+      "The card machine did not answer in 5 minutes, so this payment was rejected. Take the money another way (cash or UPI) and make the bill.";
+
   private final TerminalPaymentRepository repo;
   private final CardTerminalRegistry registry;
   private final MoneyAccountService accounts;
@@ -79,7 +86,8 @@ public class TerminalService {
 
   private static SessionView view(Row r) {
     boolean open = "PENDING".equals(r.state());
-    return new SessionView(r.id(), r.reference(), r.provider(), r.amountPaise(), r.state(), r.state(), r.mode(), open, r.instructions(), r.instructions(),
+    String message = "EXPIRED".equals(r.state()) ? NO_ANSWER_TEXT : r.instructions();
+    return new SessionView(r.id(), r.reference(), r.provider(), r.amountPaise(), r.state(), r.state(), r.mode(), open, r.instructions(), message,
         r.qrPayload(), r.qrImageUrl(), r.approvalCode(), r.rrn(), r.moneyAccountId(), null, null, null, null, null, null, null, open, false, false,
         SIMPLE_POLL_SECONDS, r.posSaleId(), r.createdAt(), null);
   }
@@ -163,6 +171,7 @@ public class TerminalService {
     }
     Row r = found.get();
     if (!"PENDING".equals(r.state())) return view(r);
+    if (expireIfUnanswered(r)) return view(repo.find(id).orElseThrow());
     CardTerminal t = registry.byProvider(r.provider());
     if (t.manualConfirmation()) return view(r);
     Session s = t.status(r.reference());
@@ -189,11 +198,27 @@ public class TerminalService {
     Row r = found.get();
     if (!registry.byProvider(r.provider()).manualConfirmation()) throw confirmsItself();
     if ("APPROVED".equals(r.state())) return view(r);
+    if ("PENDING".equals(r.state()) && expireIfUnanswered(r)) {
+      throw ApiException.conflict("TERMINAL_PAYMENT_CLOSED", NO_ANSWER_TEXT, Map.of());
+    }
     if (!repo.closePending(id, "APPROVED", code, rrn == null || rrn.isBlank() ? null : rrn.strip(), clock.instant())) {
       throw ApiException.conflict("TERMINAL_PAYMENT_CLOSED", "This payment was already " + r.state().toLowerCase(), Map.of());
     }
     audit.log(actor, "TERMINAL_PAYMENT_CONFIRM", "terminal_payment", id, r.reference());
     return view(repo.find(id).orElseThrow());
+  }
+
+  /** Closes a pending payment older than {@link #NO_ANSWER} as EXPIRED; true when it did. */
+  private boolean expireIfUnanswered(Row r) {
+    if (r.createdAt() == null || r.createdAt().plus(NO_ANSWER).isAfter(clock.instant())) return false;
+    return repo.closePending(r.id(), "EXPIRED", null, null, clock.instant());
+  }
+
+  /** Every minute: closes machine payments nobody answered in 5 minutes, even when no till is asking about them any more. */
+  @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+  public void expireUnanswered() {
+    int n = repo.expirePendingBefore(clock.instant().minus(NO_ANSWER), clock.instant());
+    if (n > 0) org.slf4j.LoggerFactory.getLogger(TerminalService.class).info("Closed {} card machine payment(s) with no answer in 5 minutes", n);
   }
 
   private static ApiException confirmsItself() { return ApiException.conflict("TERMINAL_CONFIRMS_ITSELF", "This terminal reports the result itself", Map.of()); }

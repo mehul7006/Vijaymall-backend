@@ -69,6 +69,7 @@ class UnifiedCardMachineIT extends IntegrationTestBase {
   private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
 
   @Autowired private TerminalPaymentService paytmPayments;
+  @Autowired private com.vijay.mall.payment.app.TerminalService terminals;
   @Autowired private SettlementService settlements;
   @Autowired @Qualifier("fakeSettlementProvider") private FakeSettlementProvider fake;
   @Autowired private SecondFake fake2;
@@ -445,6 +446,31 @@ class UnifiedCardMachineIT extends IntegrationTestBase {
     var generic = upload(HEADER + row("T-g", "O-g", "10.00", "0", "0", "10", "U", "UPI"), acc, Map.of("format", "generic", "dateColumn", "transaction date", "referenceColumn", "order id",
         "amountColumn", "amount", "dateFormat", "yyyy-MM-dd HH:mm:ss"));
     assertThat(generic.getStatusCode().value()).isIn(200, 400);
+  }
+
+  // ---------- no answer in 5 minutes ----------
+  @Test
+  void aPaymentNobodyAnswersIn5MinutesIsRejectedAndTheNextBillCanBeTaken() {
+    Map manual = account("Counter swipe machine", "CARD_TERMINAL", "manual", "", null);
+    String acc = (String) manual.get("id");
+    String id = (String) startOk(acc, 4000, "MAN-" + UUID.randomUUID().toString().substring(0, 8)).get("id");
+    // 4 minutes old: still waiting
+    jdbc.update("update card_terminal_session set created_at = now() - interval '4 minutes' where id = ?::uuid", id);
+    assertThat(get(TERMINAL_PAYMENTS + "/" + id, cashier).getBody()).containsEntry("state", "PENDING").containsEntry("open", true);
+    // 3 days old, like a till left open: rejected with a plain message, and it cannot be confirmed any more
+    jdbc.update("update card_terminal_session set created_at = now() - interval '3 days' where id = ?::uuid", id);
+    Map late = get(TERMINAL_PAYMENTS + "/" + id, cashier).getBody();
+    assertThat(late).containsEntry("state", "EXPIRED").containsEntry("open", false);
+    assertThat((String) late.get("message")).contains("did not answer in 5 minutes").contains("another way");
+    assertThat(post(TERMINAL_PAYMENTS + "/" + id + "/confirm", cashier, Map.of("approvalCode", "X1")).getBody())
+        .containsEntry("code", "TERMINAL_PAYMENT_CLOSED");
+    // the background job closes one that no till asks about
+    String other = (String) startOk(acc, 5000, "MAN-" + UUID.randomUUID().toString().substring(0, 8)).get("id");
+    jdbc.update("update card_terminal_session set created_at = now() - interval '6 minutes' where id = ?::uuid", other);
+    terminals.expireUnanswered();
+    assertThat(jdbc.queryForObject("select state from card_terminal_session where id = ?::uuid", String.class, other)).isEqualTo("EXPIRED");
+    // and a new payment for the next bill starts normally
+    assertThat(startOk(acc, 6000, "MAN-" + UUID.randomUUID().toString().substring(0, 8))).containsEntry("state", "PENDING");
   }
 
   // ---------- the manual channel is unchanged ----------
