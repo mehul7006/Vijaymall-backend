@@ -273,6 +273,9 @@ namespace VijaySuperMall
           case "printBill":
             await Task.Run(() => Printing.PrintBill(text("printer"), (Dictionary<string, object>)m["bill"], Convert.FromBase64String(text("logo")), text("title"), null));
             break;
+          case "printLabels":
+            await Task.Run(() => Printing.PrintLabels(text("printer"), (Dictionary<string, object>)m["job"], null));
+            break;
           case "printRaw":
             await Task.Run(() => Printing.PrintRaw(text("printer"), Convert.FromBase64String(text("data")), text("title")));
             break;

@@ -57,6 +57,7 @@ public class TsplRenderer {
           switch (e) {
             case LabelElement.Text x -> text(out, x, job.dpi(), dx, dy);
             case LabelElement.Barcode b -> barcode(out, b, job.dpi(), dx, dy);
+            case LabelElement.Logo l -> { } // pictures other than text are left to PDF and picture printing
           }
         }
       }

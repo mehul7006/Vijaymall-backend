@@ -65,19 +65,19 @@ class LabelDomainTest {
 
   @Test void layout_datesBatchShopAndPricePerUnit() {
     var f = new LabelFields(true, NameLanguage.NONE, true, false, false, true, true, true, true, 7, Alignment.RIGHT);
-    var t = new LabelTemplate(thermal.id(), "x", Kind(), 70, 50, 1, 1, 0, 0, 0, 0, BarcodeType.CODE128, f, false);
+    var t = new LabelTemplate(thermal.id(), "x", Kind(), 60, 50, 1, 1, 0, 0, 0, 0, BarcodeType.CODE128, f, false);
     var d = new LabelData("Vijay", "Rice", "", "1 kg", 6500, 5900, "Rs 59.00/kg", LabelTestData.day(9), LabelTestData.day(20), " B7 ", "ABC-123");
     var layout = LabelLayout.layout(t, d);
     assertThat(texts(layout)).containsExactly("Vijay", "1 kg  Rs 59.00/kg", "Pkd 09/11/26  BB 20/11/26", "Batch B7");
     var barcode = (LabelElement.Barcode) layout.elements().getLast();
     assertThat(barcode.type()).isEqualTo(BarcodeType.CODE128);
-    assertThat(barcode.widthMm()).isEqualTo(70 - 2 * LabelLayout.PADDING_MM, org.assertj.core.data.Offset.offset(1e-9));
+    assertThat(barcode.widthMm()).isEqualTo(60 - 2 * LabelLayout.PADDING_MM, org.assertj.core.data.Offset.offset(1e-9));
     assertThat(((LabelElement.Text) layout.elements().getFirst()).align()).isEqualTo(Alignment.RIGHT);
   }
 
   @Test void layout_singleDateAndPerUnitWithoutPack() {
     var f = new LabelFields(false, NameLanguage.NONE, false, false, false, true, true, false, true, 7, Alignment.LEFT);
-    var t = new LabelTemplate(thermal.id(), "x", Kind(), 70, 50, 1, 1, 0, 0, 0, 0, BarcodeType.EAN13, f, false);
+    var t = new LabelTemplate(thermal.id(), "x", Kind(), 60, 50, 1, 1, 0, 0, 0, 0, BarcodeType.EAN13, f, false);
     var d = new LabelData("", "Rice", "", "", 0, 0, "Rs 59.00/kg", LabelTestData.day(9), null, "", LabelTestData.EAN);
     assertThat(texts(LabelLayout.layout(t, d))).containsExactly("Rs 59.00/kg", "Pkd 09/11/26");
     var d2 = new LabelData("", "Rice", "", "", 0, 0, null, null, LabelTestData.day(9), "", LabelTestData.EAN);
@@ -85,6 +85,22 @@ class LabelDomainTest {
   }
 
   private static LabelTemplate.Kind Kind() { return LabelTemplate.Kind.THERMAL; }
+
+  @Test void layout_100x50_mrpAndPriceAreTheBiggestTextsAndEverythingFits() {
+    var f = new LabelFields(false, NameLanguage.EN, true, true, true, true, true, true, false, 14, Alignment.CENTER);
+    var t = new LabelTemplate(thermal.id(), "x", Kind(), 100, 50, 1, 1, 0, 0, 0, 0, BarcodeType.EAN13, f, false);
+    var d = new LabelData("Vijay", "Walnut (Akhrot)", "", "250 g", 45000, 38500, null, LabelTestData.day(2), LabelTestData.day(20), "VSM2027",
+        LabelTestData.EAN, "VIJAY SUPER MALL, ODHAV", "9800000001", "10000000000001", "VEG", new byte[] {1});
+    var layout = LabelLayout.layout(t, d);
+    assertThat(layout.fits()).isTrue();
+    var texts = layout.elements().stream().filter(e -> e instanceof LabelElement.Text).map(e -> (LabelElement.Text) e).toList();
+    var mrp = texts.stream().filter(x -> x.text().startsWith("MRP : ")).findFirst().orElseThrow();
+    var price = texts.stream().filter(x -> x.text().endsWith("/ only")).findFirst().orElseThrow();
+    double others = texts.stream().filter(x -> x != mrp && x != price).mapToDouble(LabelElement.Text::fontPt).max().orElseThrow();
+    assertThat(mrp.fontPt()).isGreaterThan(others);
+    assertThat(price.fontPt()).isGreaterThan(mrp.fontPt());
+    assertThat(layout.elements()).anyMatch(e -> e instanceof LabelElement.Logo).anyMatch(e -> e instanceof LabelElement.Barcode);
+  }
 
   @Test void layout_qrIsSquareAndCentred() {
     var t = new LabelTemplate(thermal.id(), "x", Kind(), 40, 40, 1, 1, 0, 0, 0, 0, BarcodeType.QR, LabelTestData.fields(NameLanguage.EN), false);

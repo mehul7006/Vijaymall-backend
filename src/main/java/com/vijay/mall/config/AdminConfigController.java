@@ -115,9 +115,16 @@ public class AdminConfigController {
   @GetMapping("/bootstrap")
   public List<BootstrapStatus.Item> bootstrap() { return bootstrap.items(); }
 
-  /** Tries the saved credentials for real: target is razorpay, fcm, sms or email. */
+  /**
+   * Tries the saved credentials for real: target is razorpay, fcm, sms or email. Uses the hidden keys, so it needs the master password:
+   * 403 {@code MASTER_LOCKED} while the lock is closed.
+   */
   @PostMapping("/test/{target}")
-  public ConnectionTester.Result test(@PathVariable String target, @RequestBody(required = false) TestBody body) {
+  public ConnectionTester.Result test(@PathVariable String target, @RequestBody(required = false) TestBody body,
+                                      @RequestHeader(name = AdminMasterController.HEADER, required = false) String masterToken) {
+    if (!master.open(CurrentUser.id(), masterToken)) {
+      throw new ApiException(HttpStatus.FORBIDDEN, "MASTER_LOCKED", "Testing a connection needs the master password", Map.of("target", target));
+    }
     ConnectionTester t = testers.stream().filter(x -> x.target().equals(target)).findFirst().orElseThrow(() -> ApiException.notFound("Test"));
     ConnectionTester.Result result = t.test(body == null || body.args() == null ? Map.of() : body.args());
     log.atInfo().setMessage("Config test {} {}").addArgument(target).addArgument(result.ok() ? "passed" : "failed").addKeyValue("event", "config-test")

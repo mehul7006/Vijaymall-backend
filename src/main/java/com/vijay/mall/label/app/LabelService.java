@@ -22,10 +22,12 @@ import com.vijay.mall.label.domain.SheetLayout;
 import com.vijay.mall.label.infra.LabelHistoryRepository;
 import com.vijay.mall.label.render.EscPosRenderer;
 import com.vijay.mall.label.render.GujaratiRenderer;
+import com.vijay.mall.label.render.ImageLabelRenderer;
 import com.vijay.mall.label.render.PdfLabelRenderer;
 import com.vijay.mall.label.render.TsplRenderer;
 import com.vijay.mall.label.render.ZplRenderer;
 import com.vijay.mall.pos.app.BarcodeGenerationService;
+import com.vijay.mall.pos.app.BatchBarcodes;
 import com.vijay.mall.pos.app.PosCatalogService;
 import com.vijay.mall.pos.app.ShopService;
 import com.vijay.mall.pos.domain.DisplayNames;
@@ -38,6 +40,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -65,7 +68,9 @@ public class LabelService {
   /** The output format. */
   public enum Mode {
     PDF("application/pdf", "labels.pdf"), TSPL("text/plain;charset=ISO-8859-1", "labels.tspl"), ZPL("text/plain;charset=US-ASCII", "labels.zpl"),
-    ESCPOS("application/octet-stream", "labels.escpos"), JSON("application/json", "labels.json");
+    ESCPOS("application/octet-stream", "labels.escpos"), JSON("application/json", "labels.json"),
+    /** Roll labels as pictures at the exact sticker size, printed by the Windows program through the printer's driver. */
+    WINDOWS("application/json", "labels.json");
 
     private final String contentType;
     private final String filename;
@@ -119,17 +124,24 @@ public class LabelService {
   private final RuntimeSettings settings;
   private final GujaratiRenderer gujarati;
   private final PdfLabelRenderer pdf;
+  private final ImageLabelRenderer images;
   private final TsplRenderer tspl;
   private final ZplRenderer zpl;
   private final EscPosRenderer escPos;
   private final AuditService audit;
   private final Clock clock;
+  private final LabelShopDetails details;
+  private BatchBarcodes batchCodes;
+
+  /** Optional (plain unit tests run without it): barcodes made per batch when the admin picks that. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setBatchBarcodes(BatchBarcodes batchCodes) { this.batchCodes = batchCodes; }
 
   /** Creates the service. */
   public LabelService(LabelTemplateService templates, CatalogService catalog, PosCatalogService posCatalog, BarcodeGenerationService generation,
                       InventoryService inventory, ShopService shop, LabelLotSource lots, LabelHistoryRepository history, RuntimeSettings settings,
                       GujaratiRenderer gujarati, PdfLabelRenderer pdf, TsplRenderer tspl, ZplRenderer zpl, EscPosRenderer escPos,
-                      AuditService audit, Clock clock) {
+                      AuditService audit, Clock clock, LabelShopDetails details) {
     this.templates = templates;
     this.catalog = catalog;
     this.posCatalog = posCatalog;
@@ -141,17 +153,65 @@ public class LabelService {
     this.settings = settings;
     this.gujarati = gujarati;
     this.pdf = pdf;
+    this.images = new ImageLabelRenderer(pdf);
     this.tspl = tspl;
     this.zpl = zpl;
     this.escPos = escPos;
     this.audit = audit;
     this.clock = clock;
+    this.details = details;
   }
 
   /** The print history, newest first; {@code variantId} may be null for all variants. */
   public Page<LabelHistoryRepository.Row> history(UUID variantId, int page, int size) {
     return history.page(variantId, Math.max(0, page), Page.clampSize(size));
   }
+
+  /**
+   * How one label of an unsaved template looks: the same layout a print makes, with the item's data (its own barcode, newest purchase,
+   * veg mark) or, without an item, a sample packed item. Nothing is saved and no barcode is made. {@code fits} false means the label
+   * needs {@code neededMm} of height and has {@code availableMm}.
+   */
+  public Map<String, Object> preview(LabelTemplateService.Input in, UUID variantId) {
+    String name = in.name() == null || in.name().isBlank() ? "Preview" : in.name();
+    LabelTemplate t = templates.validate(new LabelTemplateService.Input(name, in.kind(), in.widthMm(), in.heightMm(), in.columns(), in.rows(),
+        in.gapXMm(), in.gapYMm(), in.marginLeftMm(), in.marginTopMm(), in.barcodeType(), in.fields()), null, false);
+    LabelShopDetails.Shop s = details == null ? null : details.shop();
+    if (s == null) s = new LabelShopDetails.Shop("", "", "", null);
+    String shopName = shop.get().shopName();
+    LabelData data;
+    if (variantId != null) {
+      ProductData p = catalog.posProducts(List.of(variantId)).stream().findFirst().orElseThrow(() -> ApiException.notFound("Variant"));
+      String variant = catalog.posVariantNames(List.of(variantId)).getOrDefault(variantId, "");
+      String barcode = posCatalog.barcodesOf(variantId).stream()
+          .filter(c -> t.barcodeType() != BarcodeType.EAN13 || c.length() == 13 && Gtin.isValid(c)).findFirst().orElse(SAMPLE_EAN);
+      Map<UUID, String> marks = details == null ? Map.of() : details.marks(List.of(variantId));
+      data = data(new Request(t.id(), List.of(new Item(variantId, 1)), Mode.JSON, null, null, null, null), p, shopName,
+          DisplayNames.of(p.nameEn(), variant, ""), barcode, s, marks.get(variantId));
+    } else {
+      LocalDate today = LocalDate.now(clock);
+      data = new LabelData(shopName, "Walnut (Akhrot)", "અખરોટ", "250 g", 45000, 38500, "Rs 154.00/100 g", today, today.plusYears(1), "VSM2027",
+          SAMPLE_EAN, s.repackedBy(), s.mobile(), s.fssai(), "VEG", s.logo());
+    }
+    LabelLayout.Layout layout = LabelLayout.layout(t, data);
+    Map<String, Object> out = new java.util.LinkedHashMap<>();
+    out.put("widthMm", t.widthMm());
+    out.put("heightMm", t.heightMm());
+    out.put("fits", layout.fits());
+    out.put("neededMm", Math.round(layout.neededMm() * 10) / 10.0);
+    out.put("availableMm", Math.round(layout.availableMm() * 10) / 10.0);
+    out.put("elements", layout.elements().stream().map(LabelJson::element).toList());
+    out.put("logoPng", data.logo() == null ? null : java.util.Base64.getEncoder().encodeToString(data.logo()));
+    List<String> missing = new ArrayList<>();
+    if (t.fields().repackedBy() && (s.repackedBy() == null || s.repackedBy().isBlank())) missing.add("shopName");
+    if (t.fields().mobile() && (s.mobile() == null || s.mobile().isBlank())) missing.add("phone");
+    if (t.fields().fssai() && (s.fssai() == null || s.fssai().isBlank())) missing.add("fssaiLicence");
+    if (t.fields().logo() && s.logo() == null) missing.add("logo");
+    out.put("missingShopDetails", missing);
+    return out;
+  }
+
+  private static final String SAMPLE_EAN = "2900000000018";
 
   /**
    * Prints labels. A variant without a barcode gets a store-internal one first (so the label scans at the counter).
@@ -163,7 +223,7 @@ public class LabelService {
   @Transactional
   public Printed print(Request req, UUID actor) {
     LabelTemplate t = templates.get(req.templateId());
-    if (req.mode() == null) throw ApiException.validation("mode", "PDF, TSPL, ZPL, ESCPOS or JSON");
+    if (req.mode() == null) throw ApiException.validation("mode", "PDF, TSPL, ZPL, ESCPOS, JSON or WINDOWS");
     if (t.kind() == Kind.SHEET && req.mode() != Mode.PDF && req.mode() != Mode.JSON) {
       throw ApiException.validation("mode", "sheet templates print as PDF or JSON; thermal printer languages need a THERMAL template");
     }
@@ -235,6 +295,9 @@ public class LabelService {
     Map<UUID, String> variantNames = catalog.posVariantNames(ids);
     Map<UUID, ProductPos> attributes = posCatalog.attributesFor(ids);
     String shopName = shop.get().shopName();
+    LabelShopDetails.Shop shopDetails = details == null ? null : details.shop();
+    if (shopDetails == null) shopDetails = new LabelShopDetails.Shop("", "", "", null);
+    Map<UUID, String> marks = details == null ? Map.of() : details.marks(ids);
     List<PrintJob.Entry> out = new ArrayList<>();
     for (int i = 0; i < items.size(); i++) {
       ProductData p = products.get(items.get(i).variantId());
@@ -244,23 +307,34 @@ public class LabelService {
       }
       String barcode = barcodeFor(t.barcodeType(), p.id(), actor);
       String variant = variantNames.getOrDefault(p.id(), "");
-      LabelData data = data(req, p, shopName, DisplayNames.of(p.nameEn(), variant, ""), barcode);
-      LabelLayout.Layout layout = LabelLayout.layout(t, data);
+      LabelData data = data(req, p, shopName, DisplayNames.of(p.nameEn(), variant, ""), barcode, shopDetails, marks.get(p.id()));
+      LabelTemplate lt = t;
+      if (batchCodes != null && batchCodes.enabled() && t.barcodeType() != BarcodeType.QR) {
+        String productCode = pos != null && pos.plu() != null && !pos.plu().isBlank() ? pos.plu() : barcode;
+        Optional<String> code = batchCodes.codeFor(p.id(), new BatchBarcodes.Source(productCode, variant.isBlank() ? p.packSize() : variant,
+            data.batchNo(), data.bestBefore(), data.packedOn(), p.mrpPaise()));
+        if (code.isPresent()) {
+          barcode = code.get();
+          data = data.withBarcode(barcode);
+          lt = t.withBarcodeType(BarcodeType.CODE128);
+        }
+      }
+      LabelLayout.Layout layout = LabelLayout.layout(lt, data);
       if (!layout.fits()) {
         throw ApiException.validation("templateId", "the label for " + p.nameEn() + " does not fit the template: it needs " + Math.round(layout.neededMm())
             + " mm of height and has " + Math.round(layout.availableMm()) + " mm");
       }
-      out.add(new PrintJob.Entry(p.id(), DisplayNames.of(p.nameEn(), variant, p.packSize()), counts.get(i), layout.elements(), t.barcodeType(), barcode));
+      out.add(new PrintJob.Entry(p.id(), DisplayNames.of(p.nameEn(), variant, p.packSize()), counts.get(i), layout.elements(), lt.barcodeType(), barcode));
     }
     return out;
   }
 
-  private LabelData data(Request req, ProductData p, String shopName, String name, String barcode) {
+  private LabelData data(Request req, ProductData p, String shopName, String name, String barcode, LabelShopDetails.Shop s, String mark) {
     LabelLotSource.LotInfo lot = lots.lotFor(p.id()).orElse(new LabelLotSource.LotInfo(null, null, null));
     String batch = req.batchNo() == null || req.batchNo().isBlank() ? lot.batchNo() : req.batchNo().strip();
     return new LabelData(shopName, name, p.nameGu(), p.packSize(), p.mrpPaise(), p.pricePaise(),
         PackSize.pricePerUnit(p.packSize(), p.pricePaise()).orElse(null), req.packedOn() == null ? lot.packedOn() : req.packedOn(),
-        req.bestBefore() == null ? lot.bestBefore() : req.bestBefore(), batch, barcode);
+        req.bestBefore() == null ? lot.bestBefore() : req.bestBefore(), batch, barcode, s.repackedBy(), s.mobile(), s.fssai(), mark, s.logo());
   }
 
   /**
@@ -280,7 +354,7 @@ public class LabelService {
     boolean needed = job.entries().stream().flatMap(e -> e.elements().stream())
         .anyMatch(e -> e instanceof LabelElement.Text t && t.gujarati());
     if (!needed) return;
-    throw ApiException.validation("mode", mode == Mode.PDF ? "Gujarati text cannot be drawn on this server; use JSON mode and let the app draw it"
+    throw ApiException.validation("mode", mode == Mode.PDF || mode == Mode.WINDOWS ? "Gujarati text cannot be drawn on this server; use JSON mode and let the app draw it"
         : "Gujarati names need PDF or image mode");
   }
 
@@ -294,6 +368,7 @@ public class LabelService {
       case ZPL -> new Printed(mode, zpl.render(job), null, labels, pages);
       case ESCPOS -> new Printed(mode, escPos.render(job), null, labels, pages);
       case JSON -> new Printed(mode, null, LabelJson.of(job), labels, pages);
+      case WINDOWS -> new Printed(mode, null, images.render(job), labels, pages);
     };
   }
 

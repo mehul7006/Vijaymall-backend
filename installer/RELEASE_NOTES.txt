@@ -1,11 +1,3 @@
-- New: automatic update every night at 3 AM. Switch it on in Admin, More, Version and updates. Off by default.
-- Fixed: Setup could freeze while closing the running server during an update.
-- New: shortcut keys. F1 cash, F2 UPI, F3 card machine, F4 udhar, F9 charge and more; Alt+1 to Alt+9 open pages. The admin changes every key under Settings, Shortcut keys.
-- Fixed: a connected Paytm machine is now also used for UPI (QR with the amount), not only for Card.
-- The till says clearly when the chosen card machine is not connected.
-- New printed bill: shop head, MRP and selling price of every item, total savings, GST table, terms, your own logo and help line. Dark print, with a setting for how dark.
-- Barcode scanner: on the POS page a scan goes on the bill wherever the cursor is, one after another, also right after a finished sale.
-- Label size buttons (3420, 10050, and the A4 sheets 84, 65, 48, 24). Labels print straight on the label printer, one label on one sticker.
-- Loose items: the counter asks for the weight every time. Choose kg or gram for each item. "Loose ..." in Grocery is set by itself.
-- Paytm machine: choosing Card or UPI sends the amount to the machine (QR or card screen) and finishes the bill when it is paid. Needs the merchant key and channel id from Paytm.
-- Cash: pressing Cash asks for the amount received, shows what to give back, and Enter or Done saves and prints the bill.
+- New: Refer and earn (mobile app only). Admin, More, Refer and earn: switch it on or off (off hides it in the app) and set the coins at any time: coins for the customer who shares the code, coins for the new friend, an optional welcome bonus, the minimum first order, a monthly limit and the days to enter a code.
+- Customers get their own code and an invite message with the app link. A new customer types a friend's code on the first-time setup page, or on Android it is filled in by itself from the Play Store link. Both see their pending coins; the coins arrive when the friend's first order is delivered. The admin list shows who brought whom and whether it came by link or typed code.
+- Fix: a card machine payment with no answer in 5 minutes is now closed as rejected, with a message to take the money another way, so the till is free for the next bill. An old stuck payment is cleared when the till opens.

@@ -355,8 +355,8 @@ public final class Settings {
   // ---- app updates
   /** The GitHub repository whose releases hold new versions. */
   public static final Def UPDATE_REPOSITORY = text("update.repository", Group.UPDATES, "GitHub repository with the releases",
-      "Owner and name, for example my-shop/vijay-releases. It must be public (it holds only the installer, never the source code). Blank = no update check.",
-      "app.update.repository", "", 140);
+      "Owner and name, for example my-shop/vijay-releases. It must be public (it holds only the installer, never the source code). Blank = the shop's own repository mehul7006/vijay-releases.",
+      "app.update.repository", "mehul7006/vijay-releases", 140);
   /** Whether the server looks for a new version by itself. */
   public static final Def UPDATE_AUTO_CHECK = flag("update.autoCheck", Group.UPDATES, "Look for new versions automatically",
       "On: the server looks every 6 hours and shows a notice to the admin. Nothing is installed until an admin presses Update now, unless the 3 AM nightly update is on.", "app.update.auto-check", "true");
@@ -412,6 +412,21 @@ public final class Settings {
   /** Two-digit prefix of the scale-printer labels. */
   public static final Def BARCODE_VARIABLE_MEASURE_PREFIX = text("barcode.variableMeasure.prefix", Group.BARCODE, "Prefix of scale-printer labels",
       "Two digits from 20 to 29, the prefix your scale prints.", "barcode.variableMeasure.prefix", "22", 2);
+  /** E-mail address of the shop's CA, who gets the monthly GST computation. */
+  public static final Def GST_REPORT_CA_EMAIL = text("gstReport.caEmail", Group.GST, "CA's e-mail for the GST computation",
+      "The monthly GST computation (Excel) is sent here. Needs the e-mail (SMTP) settings.", "gstReport.caEmail", "", 200);
+  /** Whether last month's GST computation is e-mailed on the 1st. */
+  public static final Def GST_REPORT_AUTO_SEND = flag("gstReport.autoSend", Group.GST, "E-mail the GST computation every month",
+      "On the 1st of every month at 7 AM the server e-mails last month's GST computation to the CA's address.", "gstReport.autoSend", "false");
+  /** Which barcode labels carry: the product's own or one per batch. */
+  public static final Def BARCODE_LABEL_CODE = choice("barcode.labelCode", Group.BARCODE, "Barcode on labels",
+      "PRODUCT: the product's own barcode (the same on every batch). BATCH: a code made per batch from the parts below, printed as "
+          + "Code 128. A scan checks the batch codes first, then the product's own barcodes, so older labels keep working.",
+      "barcode.labelCode", "PRODUCT", "PRODUCT", "BATCH");
+  /** The parts of a batch code. */
+  public static final Def BARCODE_LABEL_CODE_PARTS = text("barcode.labelCodeParts", Group.BARCODE, "Parts of a batch barcode",
+      "Comma-separated, in order: PRODUCT (item code, else the product barcode), VARIANT, BATCH, EXPIRY, PACKED, MRP. "
+          + "Fewer parts make a shorter code that is easier to scan on small labels.", "barcode.labelCodeParts", "PRODUCT,VARIANT,BATCH", 80);
   /** Dots per inch of the label printer. */
   public static final Def LABEL_DPI = choice("label.dpi", Group.BARCODE, "Label printer resolution (dpi)",
       "203 is the usual office label printer, 300 and 600 are the finer ones.", "label.dpi", "203", "203", "300", "600");
@@ -453,7 +468,7 @@ public final class Settings {
       LOG_RETENTION_DAYS, DELIVERY_FEE, DELIVERY_FREE_ABOVE, POS_CASHIER_RETURN_DAYS, POS_CASHIER_DISCOUNT_PERCENT, POS_REQUIRE_OPEN_SHIFT,
       GST_ROUND_OFF, PURCHASE_GST_MODE, INVENTORY_LOT_CROSS_POLICY, INVENTORY_COSTING_METHOD, INVENTORY_EXPIRY_ALERT_DAYS, INVENTORY_AUTO_WRITE_OFF,
       CLIENT_IP_HEADER, CACHE_ENABLED, COUPON_ALLOW_ON_FLASH, RETURNS_COUPON_POLICY,
-      BARCODE_STORE_PREFIX, BARCODE_VARIABLE_MEASURE_ENABLED, BARCODE_VARIABLE_MEASURE_PREFIX, LABEL_DPI);
+      BARCODE_STORE_PREFIX, BARCODE_VARIABLE_MEASURE_ENABLED, BARCODE_VARIABLE_MEASURE_PREFIX, GST_REPORT_CA_EMAIL, GST_REPORT_AUTO_SEND, BARCODE_LABEL_CODE, BARCODE_LABEL_CODE_PARTS, LABEL_DPI);
 
   /** Every setting: the fixed ones followed by one cache lifetime per cache. */
   public static final List<Def> ALL = Stream.concat(BASE.stream(), CACHE_TTLS.stream()).toList();

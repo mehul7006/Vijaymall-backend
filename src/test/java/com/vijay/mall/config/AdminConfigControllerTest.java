@@ -39,6 +39,14 @@ class AdminConfigControllerTest {
     Jwt jwt = Jwt.withTokenValue("t").header("alg", "HS256").subject(admin.toString()).claim("role", "ADMIN")
         .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build();
     SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(jwt, null));
+    when(master.open(admin, "tok")).thenReturn(true);
+  }
+
+  @Test
+  void aConnectionTestNeedsTheMasterPassword() {
+    assertThatThrownBy(() -> controller.test("razorpay", null, null)).isInstanceOf(ApiException.class).hasMessageContaining("master password");
+    assertThatThrownBy(() -> controller.test("razorpay", null, "wrong")).isInstanceOf(ApiException.class);
+    verify(razorpay, org.mockito.Mockito.never()).test(Map.of());
   }
 
   @AfterEach
@@ -47,26 +55,26 @@ class AdminConfigControllerTest {
   @Test
   void testWithoutABodyPassesNoArguments() {
     when(razorpay.test(Map.of())).thenReturn(new ConnectionTester.Result(true, "ok"));
-    assertThat(controller.test("razorpay", null).ok()).isTrue();
+    assertThat(controller.test("razorpay", null, "tok").ok()).isTrue();
   }
 
   @Test
   void testWithABodyButNoArgumentsPassesNoArguments() {
     when(razorpay.test(Map.of())).thenReturn(new ConnectionTester.Result(false, "refused"));
-    assertThat(controller.test("razorpay", new AdminConfigController.TestBody(null)).message()).isEqualTo("refused");
+    assertThat(controller.test("razorpay", new AdminConfigController.TestBody(null), "tok").message()).isEqualTo("refused");
   }
 
   @Test
   void testPassesTheScreensArguments() {
     when(razorpay.test(Map.of("mobile", "9000000001"))).thenReturn(new ConnectionTester.Result(true, "sent"));
-    var r = controller.test("razorpay", new AdminConfigController.TestBody(Map.of("mobile", "9000000001")));
+    var r = controller.test("razorpay", new AdminConfigController.TestBody(Map.of("mobile", "9000000001")), "tok");
     assertThat(r.message()).isEqualTo("sent");
     verify(razorpay).test(Map.of("mobile", "9000000001"));
   }
 
   @Test
   void anUnknownTargetIsNotFound() {
-    assertThatThrownBy(() -> controller.test("nope", null)).isInstanceOf(ApiException.class);
+    assertThatThrownBy(() -> controller.test("nope", null, "tok")).isInstanceOf(ApiException.class);
   }
 
   @Test

@@ -20,6 +20,8 @@ class ShopSettingEntity {
   String addressGu;
   String promiseGu;
   String detailsGu;
+  String fssaiLicence;
+  String area;
   String gstin;
   String stateCode;
   String upiId;

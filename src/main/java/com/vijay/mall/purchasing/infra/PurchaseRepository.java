@@ -43,7 +43,18 @@ public class PurchaseRepository {
   public record Line(UUID id, UUID productId, int qty, int freeQty, BigDecimal unitCostPaise, BigDecimal discountPercent, long lineDiscountPaise,
                      long docDiscountSharePaise, long taxablePaise, @GstRateJson BigDecimal gstPercent, long cgstPaise, long sgstPaise, long igstPaise,
                      BigDecimal cessPercent, long cessPaise, long lineTotalPaise, long landedTotalPaise, BigDecimal landedUnitCost, String hsn,
-                     Long mrpPaise, Long sellingPricePaise, String batchNo, LocalDate expiryDate, boolean applyToVariant, int returnedQty) {}
+                     Long mrpPaise, Long sellingPricePaise, String batchNo, LocalDate expiryDate, boolean applyToVariant, int returnedQty,
+                     LocalDate packedOn) {
+    /** A line without a packing date. */
+    public Line(UUID id, UUID productId, int qty, int freeQty, BigDecimal unitCostPaise, BigDecimal discountPercent, long lineDiscountPaise,
+                long docDiscountSharePaise, long taxablePaise, BigDecimal gstPercent, long cgstPaise, long sgstPaise, long igstPaise,
+                BigDecimal cessPercent, long cessPaise, long lineTotalPaise, long landedTotalPaise, BigDecimal landedUnitCost, String hsn,
+                Long mrpPaise, Long sellingPricePaise, String batchNo, LocalDate expiryDate, boolean applyToVariant, int returnedQty) {
+      this(id, productId, qty, freeQty, unitCostPaise, discountPercent, lineDiscountPaise, docDiscountSharePaise, taxablePaise, gstPercent, cgstPaise,
+          sgstPaise, igstPaise, cessPercent, cessPaise, lineTotalPaise, landedTotalPaise, landedUnitCost, hsn, mrpPaise, sellingPricePaise, batchNo,
+          expiryDate, applyToVariant, returnedQty, null);
+    }
+  }
 
   /** A payment made to the supplier against a delivery. {@code moneyAccountId} is stored as given (not validated yet). Mode CREDIT_NOTE is paid with credit, not money. */
   public record Payment(UUID id, UUID purchaseId, long amountPaise, String mode, String reference, String note, UUID moneyAccountId,
@@ -87,7 +98,8 @@ public class PurchaseRepository {
         r.getLong("taxable_paise"), GstRates.normalize(r.getBigDecimal("gst_percent")), r.getLong("cgst_paise"), r.getLong("sgst_paise"), r.getLong("igst_paise"),
         r.getBigDecimal("cess_percent"), r.getLong("cess_paise"), r.getLong("line_total_paise"), r.getLong("landed_total_paise"),
         r.getBigDecimal("landed_unit_cost"), r.getString("hsn"), r.getObject("mrp_paise", Long.class), r.getObject("selling_price_paise", Long.class),
-        r.getString("batch_no"), r.getObject("expiry_date", LocalDate.class), r.getBoolean("apply_to_variant"), r.getInt("returned_qty"));
+        r.getString("batch_no"), r.getObject("expiry_date", LocalDate.class), r.getBoolean("apply_to_variant"), r.getInt("returned_qty"),
+        r.getObject("packed_on", LocalDate.class));
   }
 
   private static Payment payment(ResultSet r, int row) throws SQLException {
@@ -172,16 +184,17 @@ public class PurchaseRepository {
       jdbc.sql("""
           insert into purchase_item (id, purchase_id, product_id, qty, unit_cost_paise, free_qty, discount_percent, line_discount_paise,
             doc_discount_share_paise, taxable_paise, gst_percent, cgst_paise, sgst_paise, igst_paise, cess_percent, cess_paise, line_total_paise,
-            landed_total_paise, landed_unit_cost, hsn, mrp_paise, selling_price_paise, batch_no, expiry_date, apply_to_variant)
+            landed_total_paise, landed_unit_cost, hsn, mrp_paise, selling_price_paise, batch_no, expiry_date, apply_to_variant, packed_on)
           values (:id, :purchase, :product, :qty, :unit, :free, :discPct, :lineDisc, :share, :taxable, :gst, :cgst, :sgst, :igst, :cessPct,
-            :cess, :total, :landedTotal, :landedUnit, :hsn, :mrp, :price, :batch, :expiry, :apply)""")
+            :cess, :total, :landedTotal, :landedUnit, :hsn, :mrp, :price, :batch, :expiry, :apply, :packed)""")
           .param("id", l.id()).param("purchase", h.id()).param("product", l.productId()).param("qty", l.qty()).param("unit", l.unitCostPaise())
           .param("free", l.freeQty()).param("discPct", l.discountPercent(), java.sql.Types.NUMERIC).param("lineDisc", l.lineDiscountPaise())
           .param("share", l.docDiscountSharePaise()).param("taxable", l.taxablePaise()).param("gst", l.gstPercent()).param("cgst", l.cgstPaise())
           .param("sgst", l.sgstPaise()).param("igst", l.igstPaise()).param("cessPct", l.cessPercent()).param("cess", l.cessPaise())
           .param("total", l.lineTotalPaise()).param("landedTotal", l.landedTotalPaise()).param("landedUnit", l.landedUnitCost())
           .param("hsn", l.hsn()).param("mrp", l.mrpPaise(), java.sql.Types.BIGINT).param("price", l.sellingPricePaise(), java.sql.Types.BIGINT)
-          .param("batch", l.batchNo()).param("expiry", l.expiryDate(), java.sql.Types.DATE).param("apply", l.applyToVariant()).update();
+          .param("batch", l.batchNo()).param("expiry", l.expiryDate(), java.sql.Types.DATE).param("apply", l.applyToVariant())
+          .param("packed", l.packedOn(), java.sql.Types.DATE).update();
     }
     if (firstPayment != null) insertPayment(firstPayment);
   }

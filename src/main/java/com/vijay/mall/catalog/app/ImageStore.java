@@ -24,4 +24,7 @@ public interface ImageStore {
 
   /** Deletes every file made for a picture saved earlier (both sizes and the icons); unknown or malformed paths are ignored. */
   void delete(String savedUrl);
+
+  /** The large copy of a picture saved earlier, as stored; empty when unknown, malformed or gone. */
+  default Optional<byte[]> read(String savedUrl) { return Optional.empty(); }
 }

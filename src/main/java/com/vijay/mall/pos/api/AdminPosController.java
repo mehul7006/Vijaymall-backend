@@ -46,7 +46,18 @@ public class AdminPosController {
                          WeighedMode weighedMode, @Size(max = 200) String promise, @Size(max = 500) String details,
                          @Size(max = Limits.SHORT_NAME) String shortName, @Size(max = Limits.SHOP_NAME) String shopNameGu,
                          @Size(max = Limits.SHOP_ADDRESS) String addressGu,
-                         @Size(max = 200) String promiseGu, @Size(max = 500) String detailsGu) {
+                         @Size(max = 200) String promiseGu, @Size(max = 500) String detailsGu,
+                         @Pattern(regexp = "^[0-9 ]{0,20}$", message = "must be the licence digits") String fssaiLicence,
+                         @Size(max = 60) String area) {
+    /** Convenience constructor without the label details (FSSAI licence and area). */
+    public ShopBody(String shopName, String address, String phone, String gstin, String stateCode, String upiId,
+                    String invoicePrefix, String receiptFooter, String weighedPrefix, WeighedMode weighedMode,
+                    String promise, String details, String shortName, String shopNameGu, String addressGu, String promiseGu,
+                    String detailsGu) {
+      this(shopName, address, phone, gstin, stateCode, upiId, invoicePrefix, receiptFooter, weighedPrefix, weighedMode,
+          promise, details, shortName, shopNameGu, addressGu, promiseGu, detailsGu, null, null);
+    }
+
     /** Convenience constructor without the short name and the Gujarati texts. */
     public ShopBody(String shopName, String address, String phone, String gstin, String stateCode, String upiId,
                     String invoicePrefix, String receiptFooter, String weighedPrefix, WeighedMode weighedMode,
@@ -78,7 +89,8 @@ public class AdminPosController {
           weighedMode == null ? keep.weighedMode() : weighedMode, promise == null ? keep.promise() : promise.strip(),
           details == null ? (keep.details() == null ? "" : keep.details()) : details.strip(),
           keepOrStrip(shortName, keep.shortName()), keepOrStrip(shopNameGu, keep.shopNameGu()), keepOrStrip(addressGu, keep.addressGu()),
-          keepOrStrip(promiseGu, keep.promiseGu()), keepOrStrip(detailsGu, keep.detailsGu()));
+          keepOrStrip(promiseGu, keep.promiseGu()), keepOrStrip(detailsGu, keep.detailsGu()),
+          keepOrStrip(fssaiLicence, keep.fssaiLicence()), keepOrStrip(area, keep.area()));
     }
   }
 

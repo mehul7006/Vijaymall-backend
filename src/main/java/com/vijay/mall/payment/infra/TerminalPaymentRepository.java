@@ -51,6 +51,13 @@ public class TerminalPaymentRepository {
         .param("ac", r.approvalCode()).param("rrn", r.rrn()).param("acc", r.moneyAccountId()).param("by", by).param("now", Timestamp.from(now)).update() == 1;
   }
 
+  /** Closes every pending payment started before {@code before} as EXPIRED; returns how many. */
+  @Transactional
+  public int expirePendingBefore(Instant before, Instant now) {
+    return jdbc.sql("update card_terminal_session set state = 'EXPIRED', updated_at = :now where state = 'PENDING' and created_at < :b")
+        .param("now", Timestamp.from(now)).param("b", Timestamp.from(before)).update();
+  }
+
   /** Moves a pending session to a new state; false when it was no longer pending (another call got there first). */
   @Transactional
   public boolean closePending(UUID id, String state, String approvalCode, String rrn, Instant now) {

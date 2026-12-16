@@ -132,6 +132,23 @@ public class WalletService {
     }
   }
 
+  /**
+   * Credits referral coins once per key (idempotent): a normal coin lot with the usual expiry, kind {@code REFERRAL}. Returns true
+   * when this call credited them.
+   */
+  @Transactional
+  public boolean creditReferral(UUID userId, int coins, UUID orderId, String key) {
+    if (coins <= 0) return false;
+    Instant now = clock.instant();
+    repo.lockBalance(userId);
+    Instant expires = now.atZone(ZoneOffset.UTC).plusMonths(settings().expiryMonths()).toInstant();
+    if (!repo.insertLedger(UUID.randomUUID(), userId, "REFERRAL", coins, coins, expires, orderId, null, key, now)) return false;
+    repo.addBalance(userId, coins);
+    log.info("Referral coins credited user={} coins={} key={}", userId, coins, key);
+    changed(userId, "REFERRAL", coins);
+    return true;
+  }
+
   /** Gives back coins spent on a cancelled order, into their original lots when still valid. */
   @Transactional
   public void reverse(UUID userId, UUID orderId) {

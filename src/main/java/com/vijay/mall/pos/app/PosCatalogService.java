@@ -71,6 +71,12 @@ public class PosCatalogService {
   @Autowired(required = false)
   void setGst(GstService gst) { this.gst = gst; }
 
+  private BatchBarcodes batchCodes;
+
+  /** Optional (plain unit tests run without it): barcodes made per batch, looked up before the product's own barcodes. */
+  @Autowired(required = false)
+  void setBatchBarcodes(BatchBarcodes batchCodes) { this.batchCodes = batchCodes; }
+
   /** Optional (plain unit tests run without it): the weighing-scale barcode reader, which only reads when its setting is on. */
   @Autowired(required = false)
   void setVariableMeasure(VariableMeasureBarcode variableMeasure) { this.variableMeasure = variableMeasure; }
@@ -111,7 +117,9 @@ public class PosCatalogService {
       if (reading.isPresent()) return new ScannedCode.Weighed(reading.get().itemCode(), reading.get().value(), s.weighedMode());
     }
     boolean scaleShaped = !s.weighedPrefix().isEmpty() && text.matches("\\d{13}") && text.startsWith(s.weighedPrefix());
-    if (scaleShaped && repo.productByBarcode(text).isPresent()) return new ScannedCode.Plain(text);
+    if (scaleShaped && (repo.productByBarcode(text).isPresent() || batchCodes != null && batchCodes.find(text).isPresent())) {
+      return new ScannedCode.Plain(text);
+    }
     try {
       return BarcodeParser.parse(text, s.weighedPrefix(), s.weighedMode())
           .orElseThrow(() -> ApiException.validation("code", "code is empty"));
@@ -161,10 +169,15 @@ public class PosCatalogService {
   private static final Pattern SYMBOLOGY = Pattern.compile("^][A-Za-z][0-9](?=.)");
 
   /**
-   * The product of a scanned code. Scanners send one and the same barcode in different ways: UPC-A as 12 digits or as EAN-13 with
+   * The product of a scanned code: a batch code made for labels first, then the product's barcodes. Scanners send one and the same barcode in different ways: UPC-A as 12 digits or as EAN-13 with
    * a zero in front, and letters as capitals or not (Caps Lock), so those are tried when the exact code is not known.
    */
   private Optional<UUID> productOf(String code) {
+    // the newer batch codes first, then the product's own (older) barcodes
+    if (batchCodes != null) {
+      Optional<BatchBarcodes.Hit> hit = batchCodes.find(code);
+      if (hit.isPresent()) return Optional.of(hit.get().productId());
+    }
     Set<String> forms = new LinkedHashSet<>();
     forms.add(code);
     if (code.matches("\\d{12}")) forms.add("0" + code);

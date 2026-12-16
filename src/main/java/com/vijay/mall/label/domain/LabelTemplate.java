@@ -14,6 +14,11 @@ import java.util.UUID;
 public record LabelTemplate(UUID id, String name, Kind kind, double widthMm, double heightMm, int columns, int rows,
                             double gapXMm, double gapYMm, double marginLeftMm, double marginTopMm, BarcodeType barcodeType,
                             LabelFields fields, boolean builtIn) {
+  /** The same template printing another kind of barcode. */
+  public LabelTemplate withBarcodeType(BarcodeType type) {
+    return new LabelTemplate(id, name, kind, widthMm, heightMm, columns, rows, gapXMm, gapYMm, marginLeftMm, marginTopMm, type, fields, builtIn);
+  }
+
   /** A4 page size in millimetres, the page of every SHEET template. */
   public static final double A4_WIDTH_MM = 210;
   /** A4 page height in millimetres. */

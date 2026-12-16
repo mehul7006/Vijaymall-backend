@@ -71,6 +71,25 @@ public class SmtpEmailOtpSender implements OtpSender {
     deliver(to, shopName() + " test e-mail", "This is a test e-mail from " + shopName() + ". Your e-mail settings work.");
   }
 
+  /**
+   * Sends a mail with one attached file (for example the monthly GST computation). Failures propagate as mail exceptions.
+   */
+  public void sendFile(String to, String subject, String text, String fileName, byte[] file, String contentType) {
+    try {
+      JavaMailSender sender = mailSender();
+      jakarta.mail.internet.MimeMessage m = sender.createMimeMessage();
+      org.springframework.mail.javamail.MimeMessageHelper h = new org.springframework.mail.javamail.MimeMessageHelper(m, true, "UTF-8");
+      h.setFrom(settings.get(Settings.OTP_FROM));
+      h.setTo(to);
+      h.setSubject(subject);
+      h.setText(text);
+      h.addAttachment(fileName, new org.springframework.core.io.ByteArrayResource(file), contentType);
+      sender.send(m);
+    } catch (jakarta.mail.MessagingException e) {
+      throw new org.springframework.mail.MailPreparationException("Could not build the mail: " + e.getMessage(), e);
+    }
+  }
+
   private void deliver(String to, String subject, String text) {
     SimpleMailMessage m = new SimpleMailMessage();
     m.setFrom(settings.get(Settings.OTP_FROM));

@@ -77,7 +77,14 @@ public class PurchaseService {
                           @DecimalMax(value = "100000000", message = "must be at most 100000000") BigDecimal unitCostPaise,
                           Integer freeQty, BigDecimal discountPercent, Long discountPaise, @GstRateJson BigDecimal gstPercent, BigDecimal cessPercent,
                           @Size(max = 20) String hsn, Long mrpPaise, Long sellingPricePaise, @Size(max = 40) String batchNo,
-                          LocalDate expiryDate, Boolean applyToVariant) {
+                          LocalDate expiryDate, Boolean applyToVariant, LocalDate packedOn) {
+    /** A line without a packing date. */
+    public ItemInput(UUID productId, int qty, BigDecimal unitCostPaise, Integer freeQty, BigDecimal discountPercent, Long discountPaise,
+                     BigDecimal gstPercent, BigDecimal cessPercent, String hsn, Long mrpPaise, Long sellingPricePaise, String batchNo,
+                     LocalDate expiryDate, Boolean applyToVariant) {
+      this(productId, qty, unitCostPaise, freeQty, discountPercent, discountPaise, gstPercent, cessPercent, hsn, mrpPaise, sellingPricePaise, batchNo,
+          expiryDate, applyToVariant, null);
+    }
   }
 
   /**
@@ -123,7 +130,7 @@ public class PurchaseService {
                          BigDecimal discountPercent, long lineDiscountPaise, long docDiscountSharePaise, long taxablePaise, @GstRateJson BigDecimal gstPercent,
                          long cgstPaise, long sgstPaise, long igstPaise, BigDecimal cessPercent, long cessPaise, long lineTotalPaise, String hsn,
                          Long mrpPaise, Long sellingPricePaise, String batchNo, LocalDate expiryDate, boolean applyToVariant, int returnedQty,
-                         long landedTotalPaise, BigDecimal landedUnitCostPaise, BigDecimal landedUnitCostRoundedPaise) {}
+                         long landedTotalPaise, BigDecimal landedUnitCostPaise, BigDecimal landedUnitCostRoundedPaise, LocalDate packedOn) {}
 
   /** A payment made to the supplier. */
   @Schema(name = "PurchasePaymentView")
@@ -486,11 +493,14 @@ public class PurchaseService {
   }
 
   private static Line line(ItemInput l, PurchaseMath.LineIn in, PurchaseMath.LineOut out, TaxBasis basis) {
+    if (l.packedOn() != null && l.expiryDate() != null && l.packedOn().isAfter(l.expiryDate())) {
+      throw ApiException.validation("packedOn", "the packing date must not be after the expiry date");
+    }
     String hsn = basis.hsn(l.hsn());
     return new Line(UUID.randomUUID(), l.productId(), l.qty(), in.freeQty(), in.unitCostPaise(), in.discountPercent().signum() > 0 ? in.discountPercent() : null,
         out.lineDiscountPaise(), out.docDiscountSharePaise(), out.taxablePaise(), in.gstPercent(), out.cgstPaise(), out.sgstPaise(), out.igstPaise(),
         in.cessPercent(), out.cessPaise(), out.lineTotalPaise(), out.landedTotalPaise(), out.landedUnitCost(), hsn, l.mrpPaise(), l.sellingPricePaise(),
-        text(l.batchNo()), l.expiryDate(), Boolean.TRUE.equals(l.applyToVariant()), 0);
+        text(l.batchNo()), l.expiryDate(), Boolean.TRUE.equals(l.applyToVariant()), 0, l.packedOn());
   }
 
   /** What is paid when the delivery is recorded. */
@@ -677,6 +687,6 @@ public class PurchaseService {
     return new ItemView(l.id(), l.productId(), name, l.qty(), l.freeQty(), PurchaseMath.plain(l.unitCostPaise()), PurchaseMath.gross(l.qty(), l.unitCostPaise()), l.discountPercent(),
         l.lineDiscountPaise(), l.docDiscountSharePaise(), l.taxablePaise(), l.gstPercent(), l.cgstPaise(), l.sgstPaise(), l.igstPaise(), l.cessPercent(),
         l.cessPaise(), l.lineTotalPaise(), l.hsn(), l.mrpPaise(), l.sellingPricePaise(), l.batchNo(), l.expiryDate(), l.applyToVariant(), l.returnedQty(),
-        l.landedTotalPaise(), l.landedUnitCost().setScale(4), rounding.apply(l.landedUnitCost()));
+        l.landedTotalPaise(), l.landedUnitCost().setScale(4), rounding.apply(l.landedUnitCost()), l.packedOn());
   }
 }

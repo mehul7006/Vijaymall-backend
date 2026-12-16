@@ -69,7 +69,7 @@ final class LabelJson {
     return roll;
   }
 
-  private static Map<String, Object> element(LabelElement e) {
+  static Map<String, Object> element(LabelElement e) {
     Map<String, Object> m = new LinkedHashMap<>();
     switch (e) {
       case LabelElement.Text x -> {
@@ -87,6 +87,10 @@ final class LabelJson {
         m.put("barcodeType", b.type());
         m.put("payload", b.payload());
         m.put("humanReadable", b.humanReadable());
+      }
+      case LabelElement.Logo l -> {
+        m.put("type", "logo");
+        box(m, l.xMm(), l.yMm(), l.widthMm(), l.heightMm());
       }
     }
     return m;

@@ -18,4 +18,12 @@ public sealed interface LabelElement {
    */
   record Barcode(double xMm, double yMm, double widthMm, double heightMm, BarcodeType type, String payload,
                  boolean humanReadable) implements LabelElement {}
+
+  /**
+   * The shop logo, fitted inside the box {@code x, y, width, height} with its proportions kept. Drawn in PDF and picture printing only;
+   * printer languages leave it out.
+   *
+   * @param picture the picture file (PNG or JPEG)
+   */
+  record Logo(double xMm, double yMm, double widthMm, double heightMm, byte[] picture) implements LabelElement {}
 }

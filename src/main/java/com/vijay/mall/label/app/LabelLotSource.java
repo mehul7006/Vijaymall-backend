@@ -7,8 +7,8 @@ import java.util.UUID;
 /**
  * Where a label gets its packing date, best-before date and batch number when the print request does not give them.
  *
- * <p>Extension point for the stock-lot work: a lot-aware implementation (marked {@code @Primary}) answers with the lot that will be
- * sold next. Until then {@link NoLabelLots} answers nothing and the values come from the request only.
+ * <p>{@link com.vijay.mall.label.infra.StockLabelLots} answers with the newest purchase of the variant that still has stock, so a label
+ * printed for new stock carries that delivery's batch, packing date and expiry (older stock keeps its own).
  */
 public interface LabelLotSource {
   /** The dates and batch of a lot; any part may be null. */
