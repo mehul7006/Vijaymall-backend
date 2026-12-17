@@ -102,6 +102,36 @@ class LabelDomainTest {
     assertThat(layout.elements()).anyMatch(e -> e instanceof LabelElement.Logo).anyMatch(e -> e instanceof LabelElement.Barcode);
   }
 
+  @Test void layout_100x50_fillsTheWholeStickerAndScalesWithItsSize() {
+    var f = new LabelFields(false, NameLanguage.EN, true, true, true, false, false, false, false, 8, Alignment.CENTER, true, false, false, false, false);
+    var big = new LabelTemplate(thermal.id(), "x", Kind(), 100, 50, 1, 1, 0, 0, 0, 0, BarcodeType.EAN13, f, false);
+    var small = new LabelTemplate(thermal.id(), "x", Kind(), 75, 40, 1, 1, 0, 0, 0, 0, BarcodeType.EAN13, f, false);
+    var d = new LabelData("Vijay", "Amul Milk", "", "500 ml", 3400, 3300, null, null, null, null, LabelTestData.EAN,
+        "VIJAY SUPER MALL, AHMEDABAD", "", "", "", null);
+    for (var t : java.util.List.of(big, small)) {
+      var layout = LabelLayout.layout(t, d);
+      assertThat(layout.fits()).as(t.widthMm() + "").isTrue();
+      double bottom = layout.elements().stream().mapToDouble(LabelDomainTest::bottom).max().orElseThrow();
+      assertThat(bottom).as("used to the bottom of " + t.widthMm()).isGreaterThan(t.heightMm() - 2 - 1.5).isLessThanOrEqualTo(t.heightMm() - 2 + 1e-6);
+      for (var e : layout.elements()) {
+        if (e instanceof LabelElement.Text x) assertThat(x.text()).doesNotEndWith("..");
+      }
+    }
+    assertThat(price(LabelLayout.layout(big, d))).isGreaterThan(price(LabelLayout.layout(small, d)));
+  }
+
+  private static double bottom(LabelElement e) {
+    return switch (e) {
+      case LabelElement.Text x -> x.yMm() + x.heightMm();
+      case LabelElement.Barcode b -> b.yMm() + b.heightMm();
+      case LabelElement.Logo l -> l.yMm() + l.heightMm();
+    };
+  }
+
+  private static double price(LabelLayout.Layout l) {
+    return l.elements().stream().filter(e -> e instanceof LabelElement.Text x && x.text().endsWith("/ only")).mapToDouble(e -> ((LabelElement.Text) e).fontPt()).max().orElseThrow();
+  }
+
   @Test void layout_qrIsSquareAndCentred() {
     var t = new LabelTemplate(thermal.id(), "x", Kind(), 40, 40, 1, 1, 0, 0, 0, 0, BarcodeType.QR, LabelTestData.fields(NameLanguage.EN), false);
     var qr = (LabelElement.Barcode) LabelLayout.layout(t, LabelTestData.data("")).elements().getLast();

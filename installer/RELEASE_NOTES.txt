@@ -1,2 +1,3 @@
-- Profit and loss and balance sheet: Admin > More > "Profit and loss, balance sheet". Pick a month, quarter, financial year or any dates to see the profit and loss account (sales, cost of goods sold, gross profit, expenses, net profit), the balance sheet (stock, money accounts, customer credit, suppliers, GST) and a cost check for the CA (opening stock + purchases - closing stock). Download it as Excel or e-mail it to the CA.
-- Expense heads with "Asset" in the name are shown as fixed assets, and heads with "GST" as tax paid, not as expenses.
+- Labels: on 100 x 50 mm and other large stickers the text now grows to fill the whole sticker (2 mm margin on every edge); smaller stickers get smaller letters. Long names are made a little smaller instead of being cut.
+- Labels: the price and MRP print bigger on TSC/TSPL printers (the printer's fonts are enlarged), and the barcode is centred when there are no dates or batch.
+- Labels: the shop logo now prints on thermal label printers (TSPL and ZPL), not only in PDF.
