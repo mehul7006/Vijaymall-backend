@@ -1,3 +1,2 @@
-- Dashboard: store (counter) and online sales shown apart and together: today's sales, bills/orders, refunds and net sales; the 7-day chart and table and the top products now include counter sales. The figures refresh when the dashboard opens, every minute and on pull-down.
-- Counter: scanning a batch label of a lot-priced item bills that batch's own price and takes the stock from that batch, so old and new stock can share one rack.
-- Purchase entry: dates (expiry, invoice, received, packed on, pay by) can be typed as dd-mm-yyyy or picked from the calendar.
+- Profit and loss and balance sheet: Admin > More > "Profit and loss, balance sheet". Pick a month, quarter, financial year or any dates to see the profit and loss account (sales, cost of goods sold, gross profit, expenses, net profit), the balance sheet (stock, money accounts, customer credit, suppliers, GST) and a cost check for the CA (opening stock + purchases - closing stock). Download it as Excel or e-mail it to the CA.
+- Expense heads with "Asset" in the name are shown as fixed assets, and heads with "GST" as tax paid, not as expenses.
