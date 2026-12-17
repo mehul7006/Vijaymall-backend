@@ -49,7 +49,7 @@ public class ZplRenderer {
           switch (e) {
             case LabelElement.Text x -> text(sb, x, job.dpi(), dx, dy);
             case LabelElement.Barcode b -> barcode(sb, b, job.dpi(), dx, dy);
-            case LabelElement.Logo l -> { } // pictures other than text are left to PDF and picture printing
+            case LabelElement.Logo l -> logo(sb, l, job.dpi(), dx, dy);
           }
         }
       }
@@ -73,6 +73,15 @@ public class ZplRenderer {
     sb.append("^FO").append(x).append(',').append(y).append("^A0N,").append(height).append(',').append(height)
         .append("^FB").append(dots(t.widthMm(), dpi)).append(",1,0,").append(justify(t.align())).append(",0^FD").append(ascii(t.text()))
         .append("^FS\n");
+  }
+
+  /** The shop logo as a {@code ^GFA} picture. */
+  private static void logo(StringBuilder sb, LabelElement.Logo l, int dpi, int dx, int dy) {
+    LogoBitmap.Placed p = LogoBitmap.of(l, dpi, dx, dy);
+    if (p == null) return;
+    byte[] bits = p.bitmap().packed(true);
+    sb.append("^FO").append(p.x()).append(',').append(p.y()).append("^GFA,").append(bits.length).append(',').append(bits.length).append(',')
+        .append(p.bitmap().rowBytes()).append(',').append(HexFormat.of().withUpperCase().formatHex(bits)).append("^FS\n");
   }
 
   private static char justify(Alignment a) { return a == Alignment.LEFT ? 'L' : a == Alignment.CENTER ? 'C' : 'R'; }

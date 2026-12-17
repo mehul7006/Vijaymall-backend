@@ -406,6 +406,13 @@ public class PurchaseService {
     }
     Map<UUID, String> names = catalog.names(seen);
     if (names.size() != seen.size()) throw ApiException.validation("productId", "a product does not exist");
+    if (settings.getBool(Settings.PURCHASE_EXPIRY_REQUIRED)) {
+      for (int i = 0; i < items.size(); i++) {
+        if (items.get(i).expiryDate() == null) {
+          throw ApiException.validation("items[" + i + "].expiryDate", "Expiry date is required for " + names.get(items.get(i).productId()));
+        }
+      }
+    }
     Map<UUID, ProductPos> defaults = pos.attributesFor(seen);
     Set<UUID> configured = pos.configured(seen);
     Map<UUID, GstService.Defaults> masters = masterAnswers(items, defaults, configured);

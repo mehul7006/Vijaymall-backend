@@ -38,9 +38,12 @@ public class InventoryService {
    * One product and a quantity to take or give back. {@code refId} is the order or bill line the units are for: lots record which
    * lot the units came from under it, so a cancel or a return puts them back where they came from. It may be null.
    */
-  public record Item(UUID productId, int qty, UUID refId) {
+  public record Item(UUID productId, int qty, UUID refId, UUID lotId) {
     /** A line that is not tied to an order or bill line. */
-    public Item(UUID productId, int qty) { this(productId, qty, null); }
+    public Item(UUID productId, int qty) { this(productId, qty, null, null); }
+
+    /** A line taken in the usual lot order. */
+    public Item(UUID productId, int qty, UUID refId) { this(productId, qty, refId, null); }
   }
 
   /** What a bill taken after the sale happened (offline) got: the lines that came up short and what each line cost. */
@@ -81,7 +84,7 @@ public class InventoryService {
   }
 
   private static List<LotService.Want> wants(List<Item> items, UUID fallbackRef) {
-    return items.stream().map(it -> new LotService.Want(it.productId(), it.qty(), it.refId() == null ? fallbackRef : it.refId())).toList();
+    return items.stream().map(it -> new LotService.Want(it.productId(), it.qty(), it.refId() == null ? fallbackRef : it.refId(), it.lotId())).toList();
   }
 
   /** Optional (plain unit tests run without it): lets stock changes raise low-stock alerts. */

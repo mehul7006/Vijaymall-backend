@@ -52,7 +52,10 @@ public class LotService {
   public static final String ADJUSTMENT = "ADJUSTMENT";
 
   /** Units of a product wanted for one line ({@code refId}: the order or bill line, or the document). */
-  public record Want(UUID productId, int qty, UUID refId) {}
+  public record Want(UUID productId, int qty, UUID refId, UUID lotId) {
+    /** Units taken in the usual order (oldest first, or earliest expiry first). */
+    public Want(UUID productId, int qty, UUID refId) { this(productId, qty, refId, null); }
+  }
 
   /** How a lot being opened came to be. */
   public record NewLot(UUID productId, int qty, UUID purchaseItemId, Instant receivedAt, BigDecimal unitCost, Boolean costKnown, Long mrpPaise,
@@ -116,7 +119,14 @@ public class LotService {
 
   /** Takes one line from the ordered lots, updating them in memory; returns the line's cost. */
   private long consume(List<Lot> ordered, Want w, String refType, Instant now, Map<UUID, Integer> decrements, List<Allocation> allocations) {
-    LotAllocator.Result r = LotAllocator.allocate(ordered, w.qty());
+    // a line from a scanned batch label takes that batch first, then the usual order
+    List<Lot> from = ordered;
+    if (w.lotId() != null && ordered.stream().anyMatch(l -> l.id().equals(w.lotId()))) {
+      from = new ArrayList<>();
+      for (Lot l : ordered) if (l.id().equals(w.lotId())) from.add(l);
+      for (Lot l : ordered) if (!l.id().equals(w.lotId())) from.add(l);
+    }
+    LotAllocator.Result r = LotAllocator.allocate(from, w.qty());
     List<LotAllocator.Take> takes = new ArrayList<>(r.takes());
     long cost = r.costPaise();
     if (r.missing() > 0) {

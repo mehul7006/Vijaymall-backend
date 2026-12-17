@@ -91,8 +91,10 @@ public class PosCatalogService {
         UUID id = productOf(p.code()).orElseThrow(() -> ApiException.notFound("Barcode"));
         PosProduct product = one(id);
         if (product.soldBy() == SoldBy.WEIGHT) throw ApiException.validation("code", "weighed item: enter the weight");
-        yield new Scan(product, 1, product.soldBy().lineAmount(product.pricePaise(), 1),
-            inventory.lotInfo(id, product.pricePaise(), product.mrpPaise()).orElse(null));
+        PosViews.PosBatchScan batch = batchOf(p.code(), id, product);
+        long unit = batch == null ? product.pricePaise() : batch.pricePaise();
+        yield new Scan(product, 1, product.soldBy().lineAmount(unit, 1),
+            inventory.lotInfo(id, product.pricePaise(), product.mrpPaise()).orElse(null), batch);
       }
       case ScannedCode.Weighed w -> {
         ProductPos pos = repo.findByPlu(normalizePlu(w.plu())).orElseThrow(() -> ApiException.notFound("Item code"));
@@ -104,6 +106,28 @@ public class PosCatalogService {
             inventory.lotInfo(pos.productId(), product.pricePaise(), product.mrpPaise()).orElse(null));
       }
     };
+  }
+
+  /**
+   * The batch a scanned batch label stands for, when the item is lot-priced and that batch still has stock; null otherwise (the item is
+   * then billed the usual way, oldest stock first).
+   */
+  private PosViews.PosBatchScan batchOf(String code, UUID productId, PosProduct product) {
+    if (batchCodes == null) return null;
+    Optional<BatchBarcodes.Hit> hit = batchCodes.find(code);
+    if (hit.isEmpty() || !hit.get().productId().equals(productId)) return null;
+    String batchNo = hit.get().batchNo() == null ? "" : hit.get().batchNo().strip();
+    var expiry = hit.get().expiryDate();
+    if (batchNo.isEmpty() && expiry == null) return null;
+    List<Lot> lots = inventory.pricedLots(List.of(productId)).getOrDefault(productId, List.of());
+    return lots.stream().filter(l -> l.qtyRemaining() > 0)
+        .filter(l -> batchNo.isEmpty() || batchNo.equalsIgnoreCase(l.batchNo() == null ? "" : l.batchNo().strip()))
+        .filter(l -> expiry == null || expiry.equals(l.expiryDate()))
+        .findFirst()
+        .map(l -> new PosViews.PosBatchScan(code.strip().toUpperCase(Locale.ROOT), l.batchNo(), l.expiryDate(),
+            l.pricePaise() == null ? product.pricePaise() : l.pricePaise(), l.mrpPaise() == null ? product.mrpPaise() : l.mrpPaise(),
+            l.qtyRemaining()))
+        .orElse(null);
   }
 
   /**

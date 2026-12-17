@@ -58,7 +58,7 @@ public final class LabelLayout {
    */
   public static Layout layout(LabelTemplate t, LabelData d) {
     if (t.widthMm() >= DETAILED_MIN_WIDTH_MM && t.heightMm() >= DETAILED_MIN_HEIGHT_MM) {
-      Layout detailed = detailed(t, d);
+      Layout detailed = filled(t, d);
       if (detailed.fits()) return detailed;
     }
     Layout full = stacked(t, d, true);
@@ -80,28 +80,54 @@ public final class LabelLayout {
    * on the left with the veg mark and the barcode on the right; then "Repacked By", mobile and FSSAI lines; at the bottom the logo
    * beside the MRP and the selling price, both bigger than everything else so the customer sees the saving at a glance.
    */
-  private static Layout detailed(LabelTemplate t, LabelData d) {
+  /** Smallest and largest factor the detailed layout scales its letters by to fill the label. */
+  static final double MIN_SCALE = 0.8, MAX_SCALE = 3;
+  /** Tallest barcode on a detailed label. */
+  static final double MAX_DETAILED_CODE_MM = 22;
+
+  /**
+   * The detailed layout with the letters as big as the label allows: the largest scale at which everything still fits, then the
+   * height left over shared out between the blocks, so the sticker is used from top to bottom whatever its size.
+   */
+  static Layout filled(LabelTemplate t, LabelData d) {
+    Layout small = detailed(t, d, MIN_SCALE, 0);
+    if (!small.fits()) return small;
+    double lo = MIN_SCALE, hi = MAX_SCALE;
+    if (detailed(t, d, hi, 0).fits()) lo = hi;
+    for (int i = 0; i < 20 && hi - lo > 0.005; i++) {
+      double mid = (lo + hi) / 2;
+      if (detailed(t, d, mid, 0).fits()) lo = mid; else hi = mid;
+    }
+    Layout best = detailed(t, d, lo, 0);
+    double gaps = detailed(t, d, lo, 1).neededMm() - best.neededMm();
+    double slack = best.availableMm() - best.neededMm();
+    if (gaps < 0.5 || slack <= 0) return best;
+    Layout spread = detailed(t, d, lo, slack / gaps);
+    return spread.fits() ? spread : best;
+  }
+
+  private static Layout detailed(LabelTemplate t, LabelData d, double scale, double gap) {
     LabelFields f = t.fields();
     double pad = 2;
     double usableW = t.widthMm() - 2 * pad;
-    double body = Math.max(6, Math.min(f.fontSize(), 8.5 * t.heightMm() / 50));
+    double body = Math.max(6, Math.min(f.fontSize(), 8.5 * t.heightMm() / 50)) * scale;
     List<LabelElement> out = new ArrayList<>();
     double y = pad;
     boolean repacked = f.repackedBy() && notBlank(d.repackedBy());
-    if (f.shopName() && notBlank(d.shopName()) && !repacked) y = line(out, pad, y, usableW, d.shopName(), body, true, Alignment.CENTER);
+    if (f.shopName() && notBlank(d.shopName()) && !repacked) y = sized(out, pad, y, usableW, d.shopName(), body, true, Alignment.CENTER);
     NameLanguage lang = f.productName();
     String pack = f.packSize() && notBlank(d.packSize()) ? d.packSize().strip() : "";
     boolean english = lang == NameLanguage.EN || lang == NameLanguage.BOTH || (lang == NameLanguage.GU && blank(d.nameGu()));
     if (english) {
-      y = line(out, pad, y, usableW, withPack(d.nameEn(), pack, body + 2, usableW, false).toUpperCase(Locale.ROOT), body + 2, true, Alignment.CENTER);
+      y = sized(out, pad, y, usableW, withPack(d.nameEn(), pack, body + 2, usableW, false).toUpperCase(Locale.ROOT), body + 2, true, Alignment.CENTER);
       pack = "";
     }
     if ((lang == NameLanguage.GU || lang == NameLanguage.BOTH) && notBlank(d.nameGu())) {
-      y = line(out, pad, y, usableW, withPack(d.nameGu(), pack, body + 1, usableW, true), body + 1, false, Alignment.CENTER);
+      y = sized(out, pad, y, usableW, withPack(d.nameGu(), pack, body + 1, usableW, true), body + 1, false, Alignment.CENTER);
       pack = "";
     }
-    if (!pack.isEmpty()) y = line(out, pad, y, usableW, pack, body, false, Alignment.CENTER);
-    y += 0.6;
+    if (!pack.isEmpty()) y = sized(out, pad, y, usableW, pack, body, false, Alignment.CENTER);
+    y += 0.6 + gap;
 
     // left: the details, label and value in two columns; right: veg mark and barcode
     double leftW = usableW * 0.54, rightX = pad + leftW + 1, rightW = usableW - leftW - 1;
@@ -113,32 +139,36 @@ public final class LabelLayout {
     double labelW = Math.min(leftW * 0.48, "BEST BEFORE ".length() * body * MM_PER_PT * 0.6);
     double top = y, left = y;
     for (String[] r : rows) {
-      line(out, pad, left, labelW, r[0], body, false, Alignment.LEFT);
-      left = line(out, pad + labelW, left, leftW - labelW, ": " + r[1], body, false, Alignment.LEFT);
+      sized(out, pad, left, labelW, r[0], body, false, Alignment.LEFT);
+      left = sized(out, pad + labelW, left, leftW - labelW, ": " + r[1], body, false, Alignment.LEFT);
     }
     double right = top;
     if (f.foodMark() && notBlank(d.foodMark())) {
-      right = line(out, rightX, right, rightW, "VEG".equals(d.foodMark()) ? "PURE VEG" : "NON VEG", body - 1, true, Alignment.RIGHT);
+      right = sized(out, rightX, right, rightW, "VEG".equals(d.foodMark()) ? "PURE VEG" : "NON VEG", body - 1, true, Alignment.RIGHT);
     }
     boolean qr = t.barcodeType() == BarcodeType.QR;
-    double codeH = Math.max(qr ? MIN_QR_MM : MIN_LINEAR_MM, Math.min(MAX_LINEAR_MM, Math.max(left - right, 11)));
-    double codeW = qr ? codeH : t.barcodeType() == BarcodeType.EAN13 ? Math.min(rightW, EAN_WIDTH_MM) : rightW;
-    if (qr && codeW > rightW) codeW = codeH = rightW;
-    out.add(new LabelElement.Barcode(rightX + (rightW - codeW) / 2, right, codeW, codeH, t.barcodeType(), d.barcodePayload(), !qr));
-    y = Math.max(left, right + codeH) + 0.8;
+    double codeH = Math.max(qr ? MIN_QR_MM : MIN_LINEAR_MM, Math.min(MAX_DETAILED_CODE_MM, Math.max(left - right, 11 * scale)));
+    // with nothing on the left the barcode is centred across the label instead of leaving the left half empty
+    boolean alone = rows.isEmpty() && right == top;
+    double codeX = alone ? pad : rightX, codeBox = alone ? usableW : rightW;
+    double codeW = qr ? codeH : t.barcodeType() == BarcodeType.EAN13 ? Math.min(codeBox, EAN_WIDTH_MM) : alone ? Math.min(codeBox, usableW * 0.6) : codeBox;
+    if (qr && codeW > codeBox) codeW = codeH = codeBox;
+    out.add(new LabelElement.Barcode(codeX + (codeBox - codeW) / 2, right, codeW, codeH, t.barcodeType(), d.barcodePayload(), !qr));
+    y = Math.max(left, right + codeH) + 0.8 + gap;
 
     // the shop: who packed it, mobile, licence
-    if (repacked) y = line(out, pad, y, usableW, "Repacked By : " + d.repackedBy().strip(), body, true, Alignment.CENTER);
-    if (f.mobile() && notBlank(d.mobile())) y = line(out, pad, y, usableW, "Mo.no : " + d.mobile().strip(), body, false, Alignment.CENTER);
-    if (f.fssai() && notBlank(d.fssai())) y = line(out, pad, y, usableW, "Fssai Lic no. " + d.fssai().strip(), body - 0.5, false, Alignment.CENTER);
+    if (repacked) y = sized(out, pad, y, usableW, "Repacked By : " + d.repackedBy().strip(), body, true, Alignment.CENTER);
+    if (f.mobile() && notBlank(d.mobile())) y = sized(out, pad, y, usableW, "Mo.no : " + d.mobile().strip(), body, false, Alignment.CENTER);
+    if (f.fssai() && notBlank(d.fssai())) y = sized(out, pad, y, usableW, "Fssai Lic no. " + d.fssai().strip(), body - 0.5, false, Alignment.CENTER);
 
     // the logo, then MRP and selling price in big letters (the price the biggest)
     boolean logo = f.logo() && d.logo() != null;
     double logoW = logo ? usableW * 0.26 : 0;
     double textX = pad + logoW, textW = usableW - logoW;
+    y += gap;
     double block = y;
-    if (f.mrp() && d.mrpPaise() > 0) block = line(out, textX, block, textW, "MRP : " + money(d.mrpPaise()) + " /-", body * 1.5, true, Alignment.CENTER);
-    if (f.price()) block = line(out, textX, block, textW, money(d.pricePaise()) + " / only", body * 1.9, true, Alignment.CENTER);
+    if (f.mrp() && d.mrpPaise() > 0) block = gap + sized(out, textX, block, textW, "MRP : " + money(d.mrpPaise()) + " /-", body * 1.5, true, Alignment.CENTER);
+    if (f.price()) block = sized(out, textX, block, textW, money(d.pricePaise()) + " / only", body * 1.9, true, Alignment.CENTER);
     double priceRow = block - y;
     if (logo) {
       double h = Math.max(priceRow, Math.min(10, t.heightMm() - pad - y));
@@ -263,6 +293,17 @@ public final class LabelLayout {
     boolean gu = hasGujarati(text);
     out.add(new LabelElement.Text(x, y, usableW, h, fit(text, pt, usableW, gu), pt, bold, align, gu));
     return y + h;
+  }
+
+  /**
+   * A line whose letters are made smaller (down to 60 %) when the text is too wide for its box, so a big label prints the whole
+   * name rather than cutting it; the width per letter is that of the printers' built-in fonts, the widest of the outputs.
+   */
+  private static double sized(List<LabelElement> out, double x, double y, double usableW, String text, double pt, boolean bold, Alignment align) {
+    String clean = text == null ? "" : text.strip();
+    double perPt = MM_PER_PT * (hasGujarati(clean) ? 0.7 : 0.68);
+    double widest = usableW / Math.max(1, clean.length()) / perPt;
+    return line(out, x, y, usableW, clean, Math.max(pt * 0.6, Math.min(pt, widest)), bold, align);
   }
 
   /** Cuts a text that is too wide for the line, using an average character width, and ends it with two dots. */

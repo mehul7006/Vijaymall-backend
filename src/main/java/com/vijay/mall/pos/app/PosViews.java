@@ -23,7 +23,12 @@ public final class PosViews {
   @Schema(name = "PosItem")
 
   /** A basket line: a product and how many pieces (1 to 9999) or, for a weighed item, grams (1 to 100000). The service checks the bound that fits the product. */
-  public record Item(UUID productId, @Schema(minimum = "1", maximum = "100000") int qty) {}
+  public record Item(UUID productId, @Schema(minimum = "1", maximum = "100000") int qty,
+                     @Schema(description = "Optional: the batch label code that was scanned; the line is then priced and taken from that batch")
+                     String batchCode) {
+    /** A line with no batch label. */
+    public Item(UUID productId, int qty) { this(productId, qty, null); }
+  }
 
   /** What is in the basket. {@code customerMobile} is needed only to use a coupon or coins, or to earn coins. */
   @Schema(name = "PosCart")
@@ -105,7 +110,13 @@ public final class PosViews {
    */
   public record BillLine(UUID productId, String name, SoldBy soldBy, int qty, long unitPricePaise, long linePaise,
                          long discountPaise, long netPaise, @GstRateJson BigDecimal gstPercent, long taxablePaise, long cgstPaise,
-                         long sgstPaise) {
+                         long sgstPaise, String batchCode) {
+    /** A line not tied to a scanned batch label. */
+    public BillLine(UUID productId, String name, SoldBy soldBy, int qty, long unitPricePaise, long linePaise, long discountPaise, long netPaise,
+                    BigDecimal gstPercent, long taxablePaise, long cgstPaise, long sgstPaise) {
+      this(productId, name, soldBy, qty, unitPricePaise, linePaise, discountPaise, netPaise, gstPercent, taxablePaise, cgstPaise, sgstPaise, null);
+    }
+
     /** A line whose GST split is not shown. */
     public BillLine(UUID productId, String name, SoldBy soldBy, int qty, long unitPricePaise, long linePaise,
                     long discountPaise, long netPaise, BigDecimal gstPercent) {
@@ -200,10 +211,19 @@ public final class PosViews {
    * A scanned code resolved to a product, the quantity the code implies and the price of that quantity. {@code lot} says which lot the
    * unit will come from and, for a lot-priced product, when the price changes ({@code lot.nextPriceChange}); null without stock.
    */
-  public record Scan(PosProduct product, int qty, long linePaise, LotInfo lot) {
+  public record Scan(PosProduct product, int qty, long linePaise, LotInfo lot, PosBatchScan batch) {
     /** A scan with no lot information. */
-    public Scan(PosProduct product, int qty, long linePaise) { this(product, qty, linePaise, null); }
+    public Scan(PosProduct product, int qty, long linePaise) { this(product, qty, linePaise, null, null); }
+
+    /** A scan of a product's own barcode. */
+    public Scan(PosProduct product, int qty, long linePaise, LotInfo lot) { this(product, qty, linePaise, lot, null); }
   }
+
+  /**
+   * A scanned batch label of a lot-priced item that still has stock: the till sends {@code code} back as the line's batchCode, and the
+   * line is billed at this batch's price and taken from this batch.
+   */
+  public record PosBatchScan(String code, String batchNo, java.time.LocalDate expiryDate, long pricePaise, long mrpPaise, int qtyLeft) {}
 
   /**
    * The counter attributes of a product: how it is sold, item code, GST, HSN, counter-only flag and barcodes.

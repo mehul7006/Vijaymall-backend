@@ -396,6 +396,10 @@ public final class Settings {
   public static final Def INVENTORY_EXPIRY_ALERT_DAYS = number("inventory.expiryAlertDays", Group.INVENTORY, "Expiry alert window (days)",
       "Every day at 03:15 staff are told about lots that expire within this many days.", "app.inventory.expiry-alert-days", "30", 1, 365);
 
+  /** Whether every purchase line must have an expiry date. */
+  public static final Def PURCHASE_EXPIRY_REQUIRED = flag("purchase.expiryRequired", Group.INVENTORY, "Expiry date compulsory on purchases",
+      "When on, a purchase cannot be saved until every item has its expiry date. Off by default.", "app.purchase.expiry-required", "false");
+
   /** Whether lots past their expiry date are written off by the daily job. */
   public static final Def INVENTORY_AUTO_WRITE_OFF = flag("inventory.autoWriteOffExpired", Group.INVENTORY, "Write off expired lots automatically",
       "When on, the daily job at 03:15 takes lots past their expiry date out of stock (history reason EXPIRY_WRITE_OFF). Off by default: staff decide.",
@@ -466,7 +470,7 @@ public final class Settings {
       FCM_SERVICE_ACCOUNT, SMS_CHANNEL, SMS_HTTP_URL, SMS_HTTP_METHOD, SMS_HTTP_HEADERS, SMS_HTTP_BODY, SMS_SENDER_ID, SMS_DLT_TEMPLATE_ID,
       SMS_MESSAGE, OTP_CHANNEL, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, OTP_FROM, LOG_LEVEL_APP, LOG_LEVEL_ROOT, LOG_LEVEL_SQL,
       LOG_RETENTION_DAYS, DELIVERY_FEE, DELIVERY_FREE_ABOVE, POS_CASHIER_RETURN_DAYS, POS_CASHIER_DISCOUNT_PERCENT, POS_REQUIRE_OPEN_SHIFT,
-      GST_ROUND_OFF, PURCHASE_GST_MODE, INVENTORY_LOT_CROSS_POLICY, INVENTORY_COSTING_METHOD, INVENTORY_EXPIRY_ALERT_DAYS, INVENTORY_AUTO_WRITE_OFF,
+      GST_ROUND_OFF, PURCHASE_GST_MODE, INVENTORY_LOT_CROSS_POLICY, INVENTORY_COSTING_METHOD, INVENTORY_EXPIRY_ALERT_DAYS, INVENTORY_AUTO_WRITE_OFF, PURCHASE_EXPIRY_REQUIRED,
       CLIENT_IP_HEADER, CACHE_ENABLED, COUPON_ALLOW_ON_FLASH, RETURNS_COUPON_POLICY,
       BARCODE_STORE_PREFIX, BARCODE_VARIABLE_MEASURE_ENABLED, BARCODE_VARIABLE_MEASURE_PREFIX, GST_REPORT_CA_EMAIL, GST_REPORT_AUTO_SEND, BARCODE_LABEL_CODE, BARCODE_LABEL_CODE_PARTS, LABEL_DPI);
 

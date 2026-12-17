@@ -250,4 +250,47 @@ class RenderersTest {
     for (int i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) hits.add(i);
     return hits.size();
   }
+
+  @Test void tspl_bigLabelEnlargesTheBuiltInFontsToFillTheSticker() {
+    var f = new com.vijay.mall.label.domain.LabelFields(false, com.vijay.mall.label.domain.LabelFields.NameLanguage.EN, true, true, true, false, false,
+        false, true, 8, com.vijay.mall.label.domain.LabelFields.Alignment.CENTER, true, false, false, false, false);
+    var t = new LabelTemplate(LabelTestData.TEMPLATE_ID, "x", LabelTemplate.Kind.THERMAL, 100, 50, 1, 1, 0, 0, 0, 0, LabelTemplate.BarcodeType.EAN13, f, false);
+    var d = new com.vijay.mall.label.domain.LabelData("Vijay", "Orange Juice", "", "1 L", 12000, 10500, "Rs 105.00/L", null, null, null, LabelTestData.EAN,
+        "VIJAY SUPER MALL, AHMEDABAD", "", "", "", null);
+    String s = new String(new TsplRenderer(gujarati).render(LabelTestData.job(t, 1, LabelTestData.entry(t, d, 1))), StandardCharsets.ISO_8859_1);
+    var texts = s.lines().filter(l -> l.startsWith("TEXT ")).toList();
+    assertThat(texts).anyMatch(l -> l.contains("Rs 105.00 / only") && !l.contains(",0,1,1,"));
+    for (String l : texts) {
+      String[] p = l.substring(5).split(",");
+      assertThat(Integer.parseInt(p[1])).as(l).isLessThan(400);
+    }
+  }
+
+  @Test void tsplAndZpl_printTheShopLogoAsAPicture() throws IOException {
+    var img = new java.awt.image.BufferedImage(120, 60, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    var g = img.createGraphics();
+    g.setColor(java.awt.Color.RED);
+    g.fillOval(10, 5, 100, 50);
+    g.dispose();
+    var png = new java.io.ByteArrayOutputStream();
+    javax.imageio.ImageIO.write(img, "png", png);
+    var f = new LabelFields(false, NameLanguage.EN, true, true, true, false, false, false, false, 8, Alignment.CENTER, true, false, false, false, true);
+    var t = new LabelTemplate(LabelTestData.TEMPLATE_ID, "x", Kind.THERMAL, 100, 50, 1, 1, 0, 0, 0, 0, BarcodeType.EAN13, f, false);
+    var d = new LabelData("Vijay", "Amul Milk", "", "500 ml", 3400, 3300, null, null, null, null, LabelTestData.EAN,
+        "VIJAY SUPER MALL, AHMEDABAD", "", "", "", png.toByteArray());
+    var job = LabelTestData.job(t, 1, LabelTestData.entry(t, d, 1));
+    String tspl = new String(new TsplRenderer(gujarati).render(job), StandardCharsets.ISO_8859_1);
+    var bitmap = tspl.lines().filter(l -> l.startsWith("BITMAP ")).findFirst().orElseThrow();
+    String[] p = bitmap.substring(7).split(",");
+    assertThat(Integer.parseInt(p[0])).isLessThan(250);
+    assertThat(Integer.parseInt(p[1]) + Integer.parseInt(p[3])).isLessThanOrEqualTo(400);
+    assertThat(Integer.parseInt(p[2]) * 8).isGreaterThan(80);
+    String zpl = new String(new ZplRenderer(gujarati).render(job), StandardCharsets.US_ASCII);
+    assertThat(zpl).contains("^GFA,");
+    // an unreadable picture leaves the label without a logo instead of failing
+    var bad = new LabelData("Vijay", "Amul Milk", "", "500 ml", 3400, 3300, null, null, null, null, LabelTestData.EAN,
+        "VIJAY SUPER MALL, AHMEDABAD", "", "", "", new byte[] {1, 2, 3});
+    assertThat(new String(new TsplRenderer(gujarati).render(LabelTestData.job(t, 1, LabelTestData.entry(t, bad, 1))), StandardCharsets.ISO_8859_1))
+        .doesNotContain("BITMAP ");
+  }
 }
