@@ -51,7 +51,8 @@ class ReportServiceTest {
     when(days.getResultList()).thenReturn(List.of(
         new Object[] {Date.valueOf("2027-03-11"), 90000L},
         new Object[] {Date.valueOf("2027-03-08"), 60000L}));
-    when(em.createNativeQuery(any(String.class))).thenReturn(sales, count, fresh, action, coins, posSales, posBills, posRefunds, onlineRefunds, days);
+    Query storeDays = emptyList(), top = emptyList();
+    when(em.createNativeQuery(any(String.class))).thenReturn(sales, count, fresh, action, coins, posSales, posBills, posRefunds, onlineRefunds, days, storeDays, top);
 
     UUID low = UUID.randomUUID();
     UUID unnamed = UUID.randomUUID();
@@ -78,5 +79,11 @@ class ReportServiceTest {
     assertThat(d.last7Days().stream().filter(x -> x.salesPaise() == 0)).hasSize(5);
     assertThat(d.lowStock()).extracting(ReportService.LowItem::name).containsExactly("Toothpaste", "?");
     assertThat(d.lowStock()).extracting(ReportService.LowItem::qty).containsExactly(2, 0);
+  }
+  private static jakarta.persistence.Query emptyList() {
+    jakarta.persistence.Query q = org.mockito.Mockito.mock(jakarta.persistence.Query.class);
+    org.mockito.Mockito.when(q.setParameter(org.mockito.ArgumentMatchers.any(String.class), org.mockito.ArgumentMatchers.any())).thenReturn(q);
+    org.mockito.Mockito.when(q.getResultList()).thenReturn(java.util.List.of());
+    return q;
   }
 }

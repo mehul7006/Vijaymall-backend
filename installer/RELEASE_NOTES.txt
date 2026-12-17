@@ -1,3 +1,3 @@
-- New: Expiry report (Admin, More, Expiry report): stock still on the shelf by expiry day, with quick filters (already expired, today, tomorrow, this week, next week, next 30 days), one particular day or any date range, and search. Each item shows the quantity left, its value, batch, purchase date, supplier and invoice. Sold stock leaves the list by itself.
-- New: Expiry date compulsory on purchases (Shop settings, Purchase entry). When on, the expiry date shows next to qty and cost and a purchase cannot be saved until every item has it. Off by default.
-- Refer and earn: new admin switch "Coins only after the friend's first order". Off gives both people their coins as soon as the friend signs up with the code; welcome coins are given at sign-up either way.
+- Dashboard: store (counter) and online sales shown apart and together: today's sales, bills/orders, refunds and net sales; the 7-day chart and table and the top products now include counter sales. The figures refresh when the dashboard opens, every minute and on pull-down.
+- Counter: scanning a batch label of a lot-priced item bills that batch's own price and takes the stock from that batch, so old and new stock can share one rack.
+- Purchase entry: dates (expiry, invoice, received, packed on, pay by) can be typed as dd-mm-yyyy or picked from the calendar.

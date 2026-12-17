@@ -28,7 +28,13 @@ public class ReportService {
    * Online sales of one day.
    * @param salesPaise total of that day's counted online orders, in paise
    */
-  public record Day(LocalDate date, long salesPaise) {}
+  public record Day(LocalDate date, long salesPaise, long storePaise, long onlinePaise) {
+    /** A day with one combined figure. */
+    public Day(LocalDate date, long salesPaise) { this(date, salesPaise, 0, salesPaise); }
+  }
+
+  /** A best seller of the last seven days: revenue at the counter and online (weighed items count as one line, not grams). */
+  public record TopItem(UUID productId, String name, long storePaise, long onlinePaise, long totalPaise) {}
 
   /**
    * A product at or below its stock alert level.
@@ -44,18 +50,19 @@ public class ReportService {
    * @param needsAction online orders in a status staff still have to work on (PLACED, CONFIRMED, PACKED, OUT_FOR_DELIVERY,
    *                    READY_FOR_PICKUP); includes {@code newOrders}
    * @param coinsIssuedToday coins earned today
-   * @param last7Days seven entries, oldest first
+   * @param last7Days seven entries, oldest first: counter + online ({@code salesPaise}) and each apart
    * @param lowStock up to ten products low on stock
    * @param posSalesTodayPaise counter sales today, in paise
    * @param posBillsToday counter bills today
    * @param posRefundsTodayPaise counter refunds today, in paise
    * @param onlineRefundsTodayPaise refunds given today on returned online orders, in paise; listed apart like the counter refunds,
    *                                not subtracted from the sales figures above
+   * @param topProducts the five best sellers of the last seven days, counter and online together
    */
   public record Dashboard(long salesTodayPaise, long ordersToday, long newOrders, long needsAction,
                           long coinsIssuedToday,
                           List<Day> last7Days, List<LowItem> lowStock, long posSalesTodayPaise, long posBillsToday,
-                          long posRefundsTodayPaise, long onlineRefundsTodayPaise) {}
+                          long posRefundsTodayPaise, long onlineRefundsTodayPaise, List<TopItem> topProducts) {}
 
   private static final ZoneId SHOP = ZoneId.of("Asia/Kolkata");
   private static final String COUNTED = "status NOT IN ('CANCELLED','PAYMENT_PENDING')";
@@ -103,7 +110,8 @@ public class ReportService {
     long posRefunds = scalar("SELECT COALESCE(SUM(refund_paise), 0) FROM pos_return WHERE created_at >= :d", dayStart);
     long onlineRefunds = scalar("SELECT COALESCE(SUM(refund_paise), 0) FROM order_return WHERE created_at >= :d", dayStart);
 
-    return new Dashboard(sales, count, fresh, action, coins, lastSevenDays(today, from), lowStock(), posSales, posBills, posRefunds, onlineRefunds);
+    return new Dashboard(sales, count, fresh, action, coins, lastSevenDays(today, from), lowStock(), posSales, posBills, posRefunds, onlineRefunds,
+        topProducts(from));
   }
 
   /** Always seven entries, oldest first; days without orders show zero. */
@@ -115,8 +123,42 @@ public class ReportService {
         .setParameter("f", from).getResultList();
     Map<LocalDate, Long> byDay = rows.stream().collect(Collectors.toMap(
         r -> toLocalDate(r[0]), r -> ((Number) r[1]).longValue()));
+    List<Object[]> store = em.createNativeQuery(
+            "SELECT (created_at AT TIME ZONE 'Asia/Kolkata')::date AS d, COALESCE(SUM(total_paise), 0) AS s FROM pos_sale "
+                + "WHERE created_at >= :f GROUP BY 1")
+        .setParameter("f", from).getResultList();
+    Map<LocalDate, Long> storeByDay = store.stream().collect(Collectors.toMap(
+        r -> toLocalDate(r[0]), r -> ((Number) r[1]).longValue()));
     return IntStream.rangeClosed(0, 6).mapToObj(i -> today.minusDays(6 - i))
-        .map(d -> new Day(d, byDay.getOrDefault(d, 0L))).toList();
+        .map(d -> {
+          long online = byDay.getOrDefault(d, 0L);
+          long counter = storeByDay.getOrDefault(d, 0L);
+          return new Day(d, online + counter, counter, online);
+        }).toList();
+  }
+
+  /** The five best sellers by revenue since {@code from}: counter bills plus counted online orders. */
+  @SuppressWarnings("unchecked")
+  private List<TopItem> topProducts(Instant from) {
+    List<Object[]> rows = em.createNativeQuery("""
+            SELECT t.product_id, max(t.name) AS name, sum(t.store) AS store, sum(t.online) AS online
+            FROM (
+              SELECT i.product_id, i.name, i.net_paise AS store, 0 AS online
+              FROM pos_sale_item i JOIN pos_sale s ON s.id = i.sale_id WHERE s.created_at >= :f
+              UNION ALL
+              SELECT i.product_id, i.name_snapshot, 0, i.line_total_paise
+              FROM order_item i JOIN orders o ON o.id = i.order_id
+              WHERE o.placed_at >= :f AND o.status NOT IN ('CANCELLED','PAYMENT_PENDING')
+            ) t
+            GROUP BY t.product_id
+            ORDER BY sum(t.store) + sum(t.online) DESC, t.product_id
+            LIMIT 5""")
+        .setParameter("f", from).getResultList();
+    return rows.stream().map(r -> {
+      long st = ((Number) r[2]).longValue();
+      long on = ((Number) r[3]).longValue();
+      return new TopItem((UUID) r[0], (String) r[1], st, on, st + on);
+    }).toList();
   }
 
   /** A native date column comes back as LocalDate or java.sql.Date depending on the driver and Hibernate mapping. */

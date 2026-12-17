@@ -101,7 +101,36 @@ public class PosService implements ReferenceLookup {
   private static final int MAX_GRAMS = 100_000;
 
   /** A basket priced line by line: the lines for quoting and the drafts for the GST bill. */
-  private record Priced(List<PricedLine> lines, List<BillCalculator.Draft> drafts) {}
+  private record Priced(List<PricedLine> lines, List<BillCalculator.Draft> drafts, List<Tag> tags) {}
+
+  /** The scanned batch label of a line and the lot it stands for; {@link #NONE} for a line priced the usual way. */
+  private record Tag(String batchCode, UUID lotId) {
+    static final Tag NONE = new Tag(null, null);
+  }
+
+  private BatchBarcodes batchCodes;
+
+  /** Optional (plain unit tests run without it): batch label codes, so a scanned batch is billed at its own price. */
+  @Autowired(required = false)
+  void setBatchBarcodes(BatchBarcodes batchCodes) { this.batchCodes = batchCodes; }
+
+  /**
+   * The open lot a batch label stands for, among the lots of a lot-priced product ({@code lots} in use order): same batch number
+   * (letters in any case) and, when the label carries one, the same expiry date. Empty when the code is not a batch label of this
+   * product, the product is not lot-priced or that batch has no stock left.
+   */
+  private Optional<Lot> batchLot(UUID productId, String code, List<Lot> lots) {
+    if (code == null || code.isBlank() || batchCodes == null || lots == null || lots.isEmpty()) return Optional.empty();
+    Optional<BatchBarcodes.Hit> hit = batchCodes.find(code);
+    if (hit.isEmpty() || !hit.get().productId().equals(productId)) return Optional.empty();
+    String batch = hit.get().batchNo() == null ? "" : hit.get().batchNo().strip();
+    LocalDate expiry = hit.get().expiryDate();
+    if (batch.isEmpty() && expiry == null) return Optional.empty();
+    return lots.stream().filter(l -> l.qtyRemaining() > 0)
+        .filter(l -> batch.isEmpty() || batch.equalsIgnoreCase(l.batchNo() == null ? "" : l.batchNo().strip()))
+        .filter(l -> expiry == null || expiry.equals(l.expiryDate()))
+        .findFirst();
+  }
 
   private final PosCatalogService catalog;
   private final QuoteService quotes;
@@ -165,7 +194,7 @@ public class PosService implements ReferenceLookup {
     long manual = previewManual(manualDiscount, subtotal - q.couponDiscountPaise() - q.coinDiscountPaise());
     BillCalculator.Bill bill = bill(priced.drafts(), q, manual);
     int balance = customer.map(u -> wallet.balance(u.id())).orElse(0);
-    return view(bill, q, mobile == null ? 0 : q.coinsToEarn(), balance, roundOff(bill.totalPaise()), manual);
+    return view(bill, q, mobile == null ? 0 : q.coinsToEarn(), balance, roundOff(bill.totalPaise()), manual, priced.tags());
   }
 
   /** The manual discount amount for a preview: no reason or PIN needed, but never negative or more than what is left to pay. */
@@ -208,10 +237,13 @@ public class PosService implements ReferenceLookup {
     return Math.floorDiv(totalPaise + 50, 100) * 100 - totalPaise;
   }
 
-  private static BillView view(BillCalculator.Bill b, Quote q, long coinsToEarn, int balance, long roundOff, long manual) {
-    List<BillLine> lines = b.lines().stream().map(l -> new BillLine(l.productId(), l.name(), l.soldBy(), l.qty(),
-        l.unitPricePaise(), l.linePaise(), l.discountPaise(), l.netPaise(), l.gstPercent(), l.tax().taxable(), l.tax().cgst(),
-        l.tax().sgst())).toList();
+  private static BillView view(BillCalculator.Bill b, Quote q, long coinsToEarn, int balance, long roundOff, long manual, List<Tag> tags) {
+    List<BillLine> lines = java.util.stream.IntStream.range(0, b.lines().size()).mapToObj(i -> {
+      BillCalculator.Line l = b.lines().get(i);
+      String batch = tags != null && i < tags.size() ? tags.get(i).batchCode() : null;
+      return new BillLine(l.productId(), l.name(), l.soldBy(), l.qty(), l.unitPricePaise(), l.linePaise(), l.discountPaise(), l.netPaise(),
+          l.gstPercent(), l.tax().taxable(), l.tax().cgst(), l.tax().sgst(), batch);
+    }).toList();
     List<GstSlab> slabs = GstSlabs.of(b.lines().stream().map(BillCalculator.Line::gstPercent).toList(),
         b.lines().stream().map(BillCalculator.Line::tax).toList());
     return new BillView(lines, b.subtotalPaise(), q.couponCode(), q.couponDiscountPaise(), q.coinsUsed(), q.coinDiscountPaise(),
@@ -221,27 +253,45 @@ public class PosService implements ReferenceLookup {
 
   private Priced price(List<Item> items) {
     if (items == null || items.isEmpty()) throw ApiException.validation("items", "basket is empty");
-    Map<UUID, Integer> merged = new LinkedHashMap<>();
     items.forEach(it -> {
       if (it.productId() == null || it.qty() <= 0) throw ApiException.validation("qty", "quantity must be positive");
-      merged.merge(it.productId(), it.qty(), Integer::sum);
     });
-    Map<UUID, ProductData> products = catalog.productsById(merged.keySet());
-    Map<UUID, ProductPos> attrs = catalog.attributesFor(merged.keySet());
+    Set<UUID> ids = items.stream().map(Item::productId).collect(Collectors.toCollection(LinkedHashSet::new));
+    boolean anyBatch = items.stream().anyMatch(it -> it.batchCode() != null && !it.batchCode().isBlank());
+    Map<UUID, List<Lot>> priced = anyBatch ? inventory.pricedLots(ids) : Map.of();
+    // lines of one product merge, except that each scanned batch label keeps a line of its own
+    Map<Tag, Integer> mergedByTag = new LinkedHashMap<>();
+    Map<Tag, UUID> productOfTag = new LinkedHashMap<>();
+    Map<Tag, Lot> lotOfTag = new LinkedHashMap<>();
+    for (Item it : items) {
+      Optional<Lot> lot = batchLot(it.productId(), it.batchCode(), priced.get(it.productId()));
+      Tag tag = lot.map(l -> new Tag(it.batchCode().strip().toUpperCase(java.util.Locale.ROOT), l.id()))
+          .orElse(new Tag("#" + it.productId(), null));
+      mergedByTag.merge(tag, it.qty(), Integer::sum);
+      productOfTag.put(tag, it.productId());
+      lot.ifPresent(l -> lotOfTag.put(tag, l));
+    }
+    Map<UUID, ProductData> products = catalog.productsById(ids);
+    Map<UUID, ProductPos> attrs = catalog.attributesFor(ids);
     List<PricedLine> lines = new ArrayList<>();
     List<BillCalculator.Draft> drafts = new ArrayList<>();
-    merged.forEach((id, qty) -> {
+    List<Tag> tags = new ArrayList<>();
+    mergedByTag.forEach((tag, qty) -> {
+      UUID id = productOfTag.get(tag);
+      Lot lot = lotOfTag.get(tag);
       ProductData p = products.get(id);
       if (p == null || !p.active()) throw ApiException.validation("productId", "product is not available: " + id);
       ProductPos a = attrs.get(id);
       int max = a.soldBy() == SoldBy.WEIGHT ? MAX_GRAMS : MAX_UNITS;
       if (qty > max) throw ApiException.validation("qty", "quantity too large for " + p.nameEn());
-      BillCalculator.Draft d = new BillCalculator.Draft(id, p.nameEn(), a.soldBy(), qty, p.pricePaise(), a.gstPercent(), a.hsn());
+      long unit = lot != null && lot.pricePaise() != null ? lot.pricePaise() : p.pricePaise();
+      BillCalculator.Draft d = new BillCalculator.Draft(id, p.nameEn(), a.soldBy(), qty, unit, a.gstPercent(), a.hsn());
       drafts.add(d);
-      lines.add(new PricedLine(id, p.categoryId(), p.nameEn(), qty, p.pricePaise(), d.linePaise(), p.coinRedeemable(), p.earnsCoins(),
+      lines.add(new PricedLine(id, p.categoryId(), p.nameEn(), qty, unit, d.linePaise(), p.coinRedeemable(), p.earnsCoins(),
           p.nameEn(), "", null, 0, p.productGroupId()));
+      tags.add(lot == null ? Tag.NONE : tag);
     });
-    return new Priced(lines, drafts);
+    return new Priced(lines, drafts, tags);
   }
 
   private MoneyAccountService moneyAccounts;
@@ -280,25 +330,30 @@ public class PosService implements ReferenceLookup {
     if (flash == null) return p;
     List<PricedLine> lines = new ArrayList<>();
     List<BillCalculator.Draft> drafts = new ArrayList<>();
+    List<Tag> tags = new ArrayList<>();
     for (int i = 0; i < p.lines().size(); i++) {
       PricedLine l = p.lines().get(i);
       BillCalculator.Draft d = p.drafts().get(i);
+      Tag tag = p.tags().get(i);
       var applied = d.soldBy() == SoldBy.UNIT
           ? flash.apply(l.productId(), FlashPricing.Channel.POS, l.unitPricePaise(), userId, l.qty()) : Optional.<FlashPricing.Applied>empty();
       if (applied.isEmpty()) {
         lines.add(l);
         drafts.add(d);
+        tags.add(tag);
         continue;
       }
       var a = applied.get();
       lines.add(l.split(a.saleQty(), a.saleUnitPricePaise(), a.flashSaleId(), l.unitPricePaise()));
       drafts.add(new BillCalculator.Draft(d.productId(), d.name(), d.soldBy(), a.saleQty(), a.saleUnitPricePaise(), d.gstPercent(), d.hsn()));
+      tags.add(tag);
       if (l.qty() > a.saleQty()) {
         lines.add(l.split(l.qty() - a.saleQty(), l.unitPricePaise(), null, 0));
         drafts.add(new BillCalculator.Draft(d.productId(), d.name(), d.soldBy(), l.qty() - a.saleQty(), d.unitPricePaise(), d.gstPercent(), d.hsn()));
+        tags.add(tag);
       }
     }
-    return new Priced(lines, drafts);
+    return new Priced(lines, drafts, tags);
   }
 
   /**
@@ -309,14 +364,32 @@ public class PosService implements ReferenceLookup {
   private Priced laned(Priced p) {
     Set<UUID> ids = new LinkedHashSet<>();
     for (int i = 0; i < p.lines().size(); i++) if (p.drafts().get(i).soldBy() == SoldBy.UNIT) ids.add(p.lines().get(i).productId());
-    Map<UUID, List<Lot>> lots = inventory.pricedLots(ids);
+    Map<UUID, List<Lot>> lots = new LinkedHashMap<>(inventory.pricedLots(ids));
     if (lots.isEmpty()) return p;
+    // units billed from a scanned batch come out of that batch: the other lines are priced on what is left
+    Map<UUID, Integer> byBatch = new LinkedHashMap<>();
+    for (int i = 0; i < p.lines().size(); i++) {
+      Tag t = p.tags().get(i);
+      if (t.lotId() != null) byBatch.merge(t.lotId(), p.lines().get(i).qty(), Integer::sum);
+    }
+    if (!byBatch.isEmpty()) {
+      lots.replaceAll((id, list) -> list.stream().map(l -> byBatch.containsKey(l.id()) ? l.withRemaining(Math.max(0, l.qtyRemaining() - byBatch.get(l.id()))) : l)
+          .filter(l -> l.qtyRemaining() > 0).toList());
+    }
     Map<UUID, Integer> placed = new LinkedHashMap<>();
     List<PricedLine> lines = new ArrayList<>();
     List<BillCalculator.Draft> drafts = new ArrayList<>();
+    List<Tag> tags = new ArrayList<>();
     for (int i = 0; i < p.lines().size(); i++) {
       PricedLine l = p.lines().get(i);
       BillCalculator.Draft d = p.drafts().get(i);
+      Tag tag = p.tags().get(i);
+      if (tag.lotId() != null) { // priced at its own batch already
+        lines.add(l);
+        drafts.add(d);
+        tags.add(tag);
+        continue;
+      }
       int skip = placed.getOrDefault(l.productId(), 0);
       placed.merge(l.productId(), l.qty(), Integer::sum);
       List<LotAllocator.Run> runs = l.flashSaleId() != null || !lots.containsKey(l.productId()) ? List.of()
@@ -326,15 +399,17 @@ public class PosService implements ReferenceLookup {
       if (same) {
         lines.add(l);
         drafts.add(d);
+        tags.add(tag);
         continue;
       }
       for (LotAllocator.Run run : runs) {
         long price = run.lot().pricePaise() == null ? l.unitPricePaise() : run.lot().pricePaise();
         lines.add(l.split(run.qty(), price, null, 0));
         drafts.add(new BillCalculator.Draft(d.productId(), d.name(), d.soldBy(), run.qty(), price, d.gstPercent(), d.hsn()));
+        tags.add(tag);
       }
     }
-    return new Priced(lines, drafts);
+    return new Priced(lines, drafts, tags);
   }
 
   private static String mobile(String raw) {
@@ -494,7 +569,7 @@ public class PosService implements ReferenceLookup {
     List<PaymentRecord> paid = withTerminalPayments(pays, saleId, cashierId);
     int earned = customerId == null ? 0 : (int) q.coinsToEarn();
     List<UUID> itemIds = bill.lines().stream().map(_ -> UUID.randomUUID()).toList();
-    List<InventoryService.Item> taken = takenItems(bill, itemIds);
+    List<InventoryService.Item> taken = takenItems(bill, itemIds, priced.tags());
     List<OfflineFinding> findings = new ArrayList<>();
     Map<UUID, Long> costs;
     if (in.offline()) {
@@ -610,9 +685,12 @@ public class PosService implements ReferenceLookup {
   /** What taking an offline bill's stock found: the differences for a manager and what each line cost. */
   private record OfflineTake(List<OfflineFinding> findings, Map<UUID, Long> costs) {}
 
-  private static List<InventoryService.Item> takenItems(BillCalculator.Bill bill, List<UUID> itemIds) {
+  private static List<InventoryService.Item> takenItems(BillCalculator.Bill bill, List<UUID> itemIds, List<Tag> tags) {
     List<InventoryService.Item> out = new ArrayList<>();
-    for (int i = 0; i < bill.lines().size(); i++) out.add(new InventoryService.Item(bill.lines().get(i).productId(), bill.lines().get(i).qty(), itemIds.get(i)));
+    for (int i = 0; i < bill.lines().size(); i++) {
+      UUID lot = tags != null && i < tags.size() ? tags.get(i).lotId() : null;
+      out.add(new InventoryService.Item(bill.lines().get(i).productId(), bill.lines().get(i).qty(), itemIds.get(i), lot));
+    }
     return out;
   }
 
@@ -721,7 +799,7 @@ public class PosService implements ReferenceLookup {
 
     UUID saleId = UUID.randomUUID();
     List<UUID> itemIds = bill.lines().stream().map(_ -> UUID.randomUUID()).toList();
-    OfflineTake offlineTake = takeOffline(cashierId, takenItems(bill, itemIds), saleId);
+    OfflineTake offlineTake = takeOffline(cashierId, takenItems(bill, itemIds, null), saleId);
     findings.addAll(offlineTake.findings());
 
     ShopSetting shopInfo = shop.get();

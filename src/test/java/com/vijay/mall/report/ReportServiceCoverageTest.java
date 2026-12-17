@@ -42,7 +42,8 @@ class ReportServiceCoverageTest {
         new Object[] {"2027-03-09 00:00:00", 2000L},
         new Object[] {LocalDate.parse("2027-03-08"), 4000L}));
     Query zero = scalar(0L);
-    when(em.createNativeQuery(any(String.class))).thenReturn(zero, zero, zero, zero, zero, zero, zero, zero, zero, days);
+    Query storeDays = emptyList(), top = emptyList();
+    when(em.createNativeQuery(any(String.class))).thenReturn(zero, zero, zero, zero, zero, zero, zero, zero, zero, days, storeDays, top);
     var d = service.dashboard();
     assertThat(d.last7Days()).hasSize(7);
     assertThat(d.last7Days().stream().filter(x -> x.date().equals(LocalDate.parse("2027-03-10"))).findFirst().orElseThrow()
@@ -52,5 +53,11 @@ class ReportServiceCoverageTest {
     assertThat(d.last7Days().stream().filter(x -> x.date().equals(LocalDate.parse("2027-03-08"))).findFirst().orElseThrow()
         .salesPaise()).isEqualTo(4000);
     assertThat(d.last7Days().getLast().salesPaise()).isZero();
+  }
+  private static jakarta.persistence.Query emptyList() {
+    jakarta.persistence.Query q = org.mockito.Mockito.mock(jakarta.persistence.Query.class);
+    org.mockito.Mockito.when(q.setParameter(org.mockito.ArgumentMatchers.any(String.class), org.mockito.ArgumentMatchers.any())).thenReturn(q);
+    org.mockito.Mockito.when(q.getResultList()).thenReturn(java.util.List.of());
+    return q;
   }
 }
