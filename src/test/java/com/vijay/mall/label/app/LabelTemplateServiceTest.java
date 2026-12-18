@@ -198,7 +198,9 @@ class LabelTemplateServiceTest {
   @Test void update_builtInsAndUnknownIds_andNameClash() {
     var builtIn = LabelTestData.thermal();
     when(repo.find(builtIn.id())).thenReturn(Optional.of(builtIn));
-    assertThatThrownBy(() -> service.update(builtIn.id(), thermal("x", 50.0, 25.0, fields()), actor)).isInstanceOf(ApiException.class).extracting("code").isEqualTo("BUILT_IN_TEMPLATE");
+    // a built-in size can be changed but keeps its name; it cannot be deleted
+    service.update(builtIn.id(), thermal("x", 50.0, 30.0, fields()), actor);
+    verify(repo).update(org.mockito.ArgumentMatchers.argThat(t -> t.name().equals(builtIn.name()) && t.heightMm() == 30.0), any());
     assertThatThrownBy(() -> service.delete(builtIn.id(), actor)).isInstanceOf(ApiException.class).extracting("code").isEqualTo("BUILT_IN_TEMPLATE");
     assertThatThrownBy(() -> service.update(UUID.randomUUID(), thermal("x", 50.0, 25.0, fields()), actor)).isInstanceOf(ApiException.class).hasMessageContaining("not found");
     var id = UUID.randomUUID();
@@ -223,5 +225,18 @@ class LabelTemplateServiceTest {
     assertThat(page.items()).hasSize(1);
     assertThat(page.size()).isEqualTo(50);
     assertThat(page.total()).isEqualTo(1);
+  }
+
+  @Test void reset_putsABuiltInSizeBack_andRefusesTheShopsOwnTemplates() {
+    var builtIn = LabelTestData.thermal();
+    when(repo.find(builtIn.id())).thenReturn(Optional.of(builtIn));
+    when(repo.factory(builtIn.id())).thenReturn(Optional.of(builtIn));
+    service.reset(builtIn.id(), actor);
+    verify(repo).update(eq(builtIn), any());
+    verify(audit).log(eq(actor), eq("RESET"), eq("label_template"), eq(builtIn.id()), eq(builtIn.name()));
+    var own = UUID.randomUUID();
+    when(repo.find(own)).thenReturn(Optional.of(LabelTestData.thermal().withIdentity(own, "mine", false)));
+    when(repo.factory(own)).thenReturn(Optional.empty());
+    assertThatThrownBy(() -> service.reset(own, actor)).isInstanceOf(ApiException.class).extracting("code").isEqualTo("NOT_BUILT_IN");
   }
 }

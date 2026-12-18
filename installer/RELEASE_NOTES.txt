@@ -1,3 +1,4 @@
-- Labels: on 100 x 50 mm and other large stickers the text now grows to fill the whole sticker (2 mm margin on every edge); smaller stickers get smaller letters. Long names are made a little smaller instead of being cut.
-- Labels: the price and MRP print bigger on TSC/TSPL printers (the printer's fonts are enlarged), and the barcode is centred when there are no dates or batch.
-- Labels: the shop logo now prints on thermal label printers (TSPL and ZPL), not only in PDF.
+- Labels: every roll and sheet size can now be changed. On the Print tab tap "Edit what to print", switch items on or off (shop name, MRP, price, dates, batch, mobile, FSSAI, logo and more), and Save; later prints use it. "Reset to default" puts the size back as it came.
+- Staff: "Staff" and "Staff salary" are now one menu. Turn on "Bills at the counter (cashier)" and give an e-mail to let a worker sign in at the counter. Salary works as before.
+- GST monthly computation now shows the current month too (marked "so far").
+- Balance sheet: udhar (credit) sales show as "Sundry debtors", supplier dues as "Sundry creditors".

@@ -9,14 +9,28 @@ import java.util.UUID;
  * one label cell and the grid places {@code columns x rows} cells on an A4 page: the first cell starts {@code marginLeftMm} from the
  * left edge and {@code marginTopMm} from the top, and cells are {@code gapXMm} / {@code gapYMm} apart.
  *
- * @param builtIn true for the templates that come with the system; they cannot be changed or deleted
+ * @param builtIn true for the sizes that come with the system: they can be changed and reset to their defaults, not deleted
+ * @param customized true for a built-in size whose settings differ from the ones it came with
  */
 public record LabelTemplate(UUID id, String name, Kind kind, double widthMm, double heightMm, int columns, int rows,
                             double gapXMm, double gapYMm, double marginLeftMm, double marginTopMm, BarcodeType barcodeType,
-                            LabelFields fields, boolean builtIn) {
+                            LabelFields fields, boolean builtIn, boolean customized) {
+  /** A template as it is (not marked as changed from a default). */
+  public LabelTemplate(UUID id, String name, Kind kind, double widthMm, double heightMm, int columns, int rows, double gapXMm, double gapYMm,
+                       double marginLeftMm, double marginTopMm, BarcodeType barcodeType, LabelFields fields, boolean builtIn) {
+    this(id, name, kind, widthMm, heightMm, columns, rows, gapXMm, gapYMm, marginLeftMm, marginTopMm, barcodeType, fields, builtIn, false);
+  }
+
+  /** True when the two print the same: size, grid, gaps, margins, barcode and fields (not the id, name or flags). */
+  public boolean sameSettings(LabelTemplate o) {
+    return kind == o.kind && widthMm == o.widthMm && heightMm == o.heightMm && columns == o.columns && rows == o.rows && gapXMm == o.gapXMm
+        && gapYMm == o.gapYMm && marginLeftMm == o.marginLeftMm && marginTopMm == o.marginTopMm && barcodeType == o.barcodeType
+        && fields.equals(o.fields);
+  }
+
   /** The same template printing another kind of barcode. */
   public LabelTemplate withBarcodeType(BarcodeType type) {
-    return new LabelTemplate(id, name, kind, widthMm, heightMm, columns, rows, gapXMm, gapYMm, marginLeftMm, marginTopMm, type, fields, builtIn);
+    return new LabelTemplate(id, name, kind, widthMm, heightMm, columns, rows, gapXMm, gapYMm, marginLeftMm, marginTopMm, type, fields, builtIn, customized);
   }
 
   /** A4 page size in millimetres, the page of every SHEET template. */

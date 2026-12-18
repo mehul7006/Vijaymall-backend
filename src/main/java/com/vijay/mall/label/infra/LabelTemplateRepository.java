@@ -20,7 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Repository
 public class LabelTemplateRepository {
   private static final String SELECT = "select id, name, kind, width_mm, height_mm, sheet_columns, sheet_rows, gap_x_mm, gap_y_mm, "
-      + "margin_left_mm, margin_top_mm, barcode_type, fields, built_in from label_template ";
+      + "margin_left_mm, margin_top_mm, barcode_type, fields, built_in, factory from label_template ";
 
   private final JdbcClient jdbc;
   private final JsonMapper json;
@@ -31,7 +31,33 @@ public class LabelTemplateRepository {
     this.json = json;
   }
 
+  /** The settings a built-in size came with, as saved in {@code factory}. */
+  record Factory(Kind kind, double widthMm, double heightMm, int columns, int rows, double gapXMm, double gapYMm, double marginLeftMm,
+                 double marginTopMm, BarcodeType barcodeType, LabelFields fields) {
+    LabelTemplate apply(LabelTemplate t) {
+      return new LabelTemplate(t.id(), t.name(), kind, widthMm, heightMm, columns, rows, gapXMm, gapYMm, marginLeftMm, marginTopMm, barcodeType,
+          fields, t.builtIn());
+    }
+  }
+
+  /** The template as it came with the system, for a built-in size that has its defaults saved; empty otherwise. */
+  public Optional<LabelTemplate> factory(UUID id) {
+    return jdbc.sql(SELECT + "where id = :id").param("id", id).query((r, _) -> {
+      String f = r.getString("factory");
+      return f == null ? null : json.readValue(f, Factory.class).apply(plain(r));
+    }).optional();
+  }
+
   private LabelTemplate map(ResultSet r) throws SQLException {
+    LabelTemplate t = plain(r);
+    String f = r.getString("factory");
+    if (!t.builtIn() || f == null) return t;
+    boolean changed = !json.readValue(f, Factory.class).apply(t).sameSettings(t);
+    return new LabelTemplate(t.id(), t.name(), t.kind(), t.widthMm(), t.heightMm(), t.columns(), t.rows(), t.gapXMm(), t.gapYMm(),
+        t.marginLeftMm(), t.marginTopMm(), t.barcodeType(), t.fields(), true, changed);
+  }
+
+  private LabelTemplate plain(ResultSet r) throws SQLException {
     return new LabelTemplate(r.getObject("id", UUID.class), r.getString("name"), Kind.valueOf(r.getString("kind")), r.getDouble("width_mm"),
         r.getDouble("height_mm"), r.getInt("sheet_columns"), r.getInt("sheet_rows"), r.getDouble("gap_x_mm"), r.getDouble("gap_y_mm"),
         r.getDouble("margin_left_mm"), r.getDouble("margin_top_mm"), BarcodeType.valueOf(r.getString("barcode_type")),

@@ -89,17 +89,38 @@ public class LabelTemplateService {
   }
 
   /**
-   * Changes a template. Built-in templates are fixed.
+   * Changes a template. A built-in size keeps its name and kind (roll or sheet); everything else may change, and
+   * {@link #reset} puts it back.
    *
-   * @throws ApiException 404 unknown id, 400 invalid, 409 {@code BUILT_IN_TEMPLATE} or {@code NAME_TAKEN}
+   * @throws ApiException 404 unknown id, 400 invalid, 409 {@code NAME_TAKEN}
    */
   @Transactional
   public LabelTemplate update(UUID id, Input in, UUID actor) {
-    requireEditable(get(id));
+    LabelTemplate old = get(id);
+    if (old.builtIn()) {
+      if (in.kind() != null && in.kind() != old.kind()) throw ApiException.validation("kind", "a built-in size stays a " + old.kind().name().toLowerCase());
+      in = new Input(old.name(), old.kind(), in.widthMm(), in.heightMm(), in.columns(), in.rows(), in.gapXMm(), in.gapYMm(), in.marginLeftMm(),
+          in.marginTopMm(), in.barcodeType(), in.fields());
+    }
     LabelTemplate t = validate(in, id);
     requireFreeName(t);
     repo.update(t, clock.instant());
     audit.log(actor, "UPDATE", "label_template", id, t.name());
+    return get(id);
+  }
+
+  /**
+   * Puts a built-in size back to the settings it came with.
+   *
+   * @throws ApiException 404 unknown id, 409 {@code NOT_BUILT_IN} for a template the shop made itself
+   */
+  @Transactional
+  public LabelTemplate reset(UUID id, UUID actor) {
+    LabelTemplate t = get(id);
+    LabelTemplate f = repo.factory(id).orElseThrow(() -> ApiException.conflict("NOT_BUILT_IN",
+        "Only the sizes that come with the system have a default to go back to", Map.of("templateId", id.toString())));
+    repo.update(f, clock.instant());
+    audit.log(actor, "RESET", "label_template", id, t.name());
     return get(id);
   }
 
@@ -118,7 +139,7 @@ public class LabelTemplateService {
 
   private static void requireEditable(LabelTemplate t) {
     if (t.builtIn()) {
-      throw ApiException.conflict("BUILT_IN_TEMPLATE", "Built-in templates cannot be changed or deleted; make a copy instead",
+      throw ApiException.conflict("BUILT_IN_TEMPLATE", "Built-in sizes cannot be deleted; change them or reset them to their defaults",
           Map.of("templateId", t.id().toString()));
     }
   }

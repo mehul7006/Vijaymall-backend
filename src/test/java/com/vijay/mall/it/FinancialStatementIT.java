@@ -91,4 +91,28 @@ class FinancialStatementIT extends IntegrationTestBase {
     assertThat(get("/api/v1/admin/reports/financials?from=" + today + "&to=2000-01-01", adminToken()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     assertThat(get("/api/v1/admin/reports/financials", cashier).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
   }
+
+  @Test
+  void anUdharSaleAtTheCounterShowsAsDebtorsOnTheBalanceSheet() {
+    Map before = (Map) report().get("balanceSheet");
+    String category = jdbc.queryForObject("select id::text from category limit 1", String.class);
+    String p = (String) post("/api/v1/admin/products", adminToken(), Map.of("categoryId", category, "nameEn", uniq("Fin Udhar"), "nameGu", "વસ્તુ",
+        "mrpPaise", 5000, "pricePaise", 5000, "unit", "pack", "packSize", "1", "qtyOnHand", 0)).getBody().get("id");
+    jdbc.update("insert into product_pos (product_id, gst_percent, hsn, updated_at) values (?::uuid, 0, '', now())", p);
+    Map<String, Object> item = new HashMap<>(Map.of("productId", p, "qty", 5, "unitCostPaise", 3000, "gstPercent", 0));
+    assertThat(call(HttpMethod.POST, "/api/v1/admin/purchases", adminToken(), Map.of("supplierName", "Fin Supplier", "items", List.of(item)),
+        UUID.randomUUID().toString()).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+    String mobile = "96" + String.format("%08d", (long) (Math.random() * 100_000_000L));
+    assertThat(call(HttpMethod.PUT, "/api/v1/admin/credit/limit", adminToken(), Map.of("mobile", mobile, "limitPaise", 100_000), null)
+        .getStatusCode()).isEqualTo(HttpStatus.OK);
+    String cashier = token("cashier@vijaysupermall.local");
+    Map cart = Map.of("items", List.of(Map.of("productId", p, "qty", 2)), "customerMobile", mobile);
+    var sold = call(HttpMethod.POST, "/api/v1/pos/sales", cashier, Map.of("cart", cart, "payments", List.of(Map.of("mode", "CREDIT", "amountPaise", 10_000))),
+        UUID.randomUUID().toString());
+    assertThat(sold.getStatusCode()).as(String.valueOf(sold.getBody())).isEqualTo(HttpStatus.CREATED);
+
+    Map after = (Map) report().get("balanceSheet");
+    assertThat(line(after, "Sundry debtors") - line(before, "Sundry debtors")).isEqualTo(10_000);
+    assertThat(line(after, "TOTAL ASSETS")).isEqualTo(line(after, "TOTAL LIABILITIES AND CAPITAL"));
+  }
 }

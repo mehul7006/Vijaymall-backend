@@ -76,6 +76,10 @@ public class AdminLabelTemplateController {
   public LabelTemplate update(@PathVariable UUID id, @Valid @RequestBody TemplateBody b) { return templates.update(id, b.toInput(), CurrentUser.id()); }
 
   /** Deletes a template (204); admin only. 409 {@code BUILT_IN_TEMPLATE} for the built-in ones. */
+  /** Puts a built-in size back to the settings it came with; 409 {@code NOT_BUILT_IN} for the shop's own templates. */
+  @PostMapping("/{id}/reset")
+  public LabelTemplate reset(@PathVariable UUID id) { return templates.reset(id, CurrentUser.id()); }
+
   @DeleteMapping("/{id}")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void delete(@PathVariable UUID id) { templates.delete(id, CurrentUser.id()); }

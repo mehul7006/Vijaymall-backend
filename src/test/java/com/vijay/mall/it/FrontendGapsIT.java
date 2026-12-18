@@ -322,7 +322,7 @@ class FrontendGapsIT extends IntegrationTestBase {
     Map schemas = (Map) ((Map) get("/v3/api-docs", null).getBody().get("components")).get("schemas");
     assertThat(((Map) ((Map) schemas.get("OrderItem")).get("properties")).keySet())
         .contains("productId", "name", "nameGu", "unitLabel", "qty", "unitPricePaise", "lineTotalPaise");
-    assertThat(((Map) ((Map) schemas.get("PosItem")).get("properties")).keySet()).containsExactlyInAnyOrder("productId", "qty");
+    assertThat(((Map) ((Map) schemas.get("PosItem")).get("properties")).keySet()).containsExactlyInAnyOrder("productId", "qty", "batchCode");
     assertThat(((Map) ((Map) schemas.get("SalesSummary")).get("properties")).keySet())
         .contains("salesPaise", "orders", "byDay", "topProducts", "coinsIssued");
     assertThat(schemas).containsKeys("OrderSummary", "QuoteLine", "WalletRule", "CoinRuleView", "Basket", "BasketBody", "BasketLine", "CouponBody", "PosCart", "CreditLedgerEntry", "CreditReceipt",
