@@ -1,4 +1,6 @@
-- Labels: every roll and sheet size can now be changed. On the Print tab tap "Edit what to print", switch items on or off (shop name, MRP, price, dates, batch, mobile, FSSAI, logo and more), and Save; later prints use it. "Reset to default" puts the size back as it came.
-- Staff: "Staff" and "Staff salary" are now one menu. Turn on "Bills at the counter (cashier)" and give an e-mail to let a worker sign in at the counter. Salary works as before.
-- GST monthly computation now shows the current month too (marked "so far").
-- Balance sheet: udhar (credit) sales show as "Sundry debtors", supplier dues as "Sundry creditors".
+- Every report can now be downloaded as PDF or Excel: press "Download PDF" or "Download Excel" after choosing the period. Day book, sales register, P&L and balance sheet, GST, purchases, stock, expiry, expenses, udhar, bank book, staff register, cash drawer shifts, audit log and more.
+- New Day book (rojmel): money received bill wise (cash, bank, udhar) and money paid to suppliers and for expenses, with supplier-wise and expense-type totals and opening / closing balance. Today, yesterday, this week, this month, last month or any dates.
+- POS: after each bill it asks "Print the bill?" (Enter = Yes, Esc = No).
+- 100 x 50 labels: 2 mm more margin on the right so the last letters are not cut.
+- Reports: wide tables have a scroll bar you can drag, and the bill popup is wider.
+- Expenses screen: fixed the rupee sign shown twice.

@@ -84,6 +84,8 @@ public final class LabelLayout {
   static final double MIN_SCALE = 0.8, MAX_SCALE = 3;
   /** Tallest barcode on a detailed label. */
   static final double MAX_DETAILED_CODE_MM = 22;
+  /** Extra space left free on the right edge of a large (detailed) label, on top of the 2 mm margin. */
+  static final double RIGHT_SAFETY_MM = 2;
 
   /**
    * The detailed layout with the letters as big as the label allows: the largest scale at which everything still fits, then the
@@ -109,7 +111,8 @@ public final class LabelLayout {
   private static Layout detailed(LabelTemplate t, LabelData d, double scale, double gap) {
     LabelFields f = t.fields();
     double pad = 2;
-    double usableW = t.widthMm() - 2 * pad;
+    // 2 mm more is kept free on the right: thermal printers often sit the roll a little to one side, and the last letters there were cut
+    double usableW = t.widthMm() - 2 * pad - RIGHT_SAFETY_MM;
     double body = Math.max(6, Math.min(f.fontSize(), 8.5 * t.heightMm() / 50)) * scale;
     List<LabelElement> out = new ArrayList<>();
     double y = pad;

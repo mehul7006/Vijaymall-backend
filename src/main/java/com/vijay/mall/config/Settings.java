@@ -276,8 +276,8 @@ public final class Settings {
       "app.pos.terminal-provider", "manual", 40);
 
   /** Whether the till prints the payment slip by itself when a payment succeeds. */
-  public static final Def PRINT_AUTO_SLIP = flag("print.autoPaymentSlip", Group.COUNTER, "Print the payment slip automatically",
-      "On: the till sends the bill to the printer as soon as the payment succeeds (cash, UPI, card or card machine). Off: the cashier presses Print.",
+  public static final Def PRINT_AUTO_SLIP = flag("print.autoPaymentSlip", Group.COUNTER, "Ask to print the bill",
+      "On: after each bill (cash, UPI, card or card machine) the till asks \"Print the bill?\": Yes (Enter) prints it, No (Esc) does not. Off: it does not ask; the cashier presses Print.",
       "app.pos.auto-print-slip", "true");
 
   /** City printed on the bill when the customer's own city is not known. */
