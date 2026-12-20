@@ -355,7 +355,7 @@ public class FinancialStatementService {
     assets.addAll(fixedLines);
     if (fixed > 0) assets.add(FinLine.sub("Fixed assets", fixed));
     assets.add(FinLine.item("Closing stock (at purchase cost)", stock));
-    assets.add(FinLine.item("Customers owe the shop (credit sales)", customersOwe));
+    assets.add(FinLine.item("Sundry debtors: customers owe the shop (udhar / credit sales)", customersOwe));
     if (supplierAdv > 0) assets.add(FinLine.item("Advance / credit with suppliers", supplierAdv));
     if (gstNet < 0) assets.add(FinLine.item("GST input credit to carry forward", -gstNet));
     assets.addAll(cash);
@@ -364,7 +364,7 @@ public class FinancialStatementService {
     s.add(new FinSection("Assets (what the shop has)", assets));
 
     List<FinLine> liab = new ArrayList<>();
-    liab.add(FinLine.item("Suppliers to be paid", supplierPay));
+    liab.add(FinLine.item("Sundry creditors: suppliers to be paid", supplierPay));
     if (gstNet > 0) liab.add(FinLine.item("GST collected, still to be paid to the government", gstNet));
     if (advance > 0) liab.add(FinLine.item("Paid online, not delivered yet (advance from customers)", advance));
     long totalLiab = supplierPay + Math.max(gstNet, 0) + advance;

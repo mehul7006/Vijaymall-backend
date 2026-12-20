@@ -119,6 +119,16 @@ class PosFlowIT extends IntegrationTestBase {
     assertThat(get("/api/v1/pos/sales/" + first.get("id") + "/receipt?width=40", cashier).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     assertThat(get("/api/v1/pos/sales?invoiceNo=" + ((String) first.get("invoiceNo")).replace("/", "%2F"), cashier).getStatusCode())
         .isEqualTo(HttpStatus.OK);
+
+    // the full number finds just that bill; its last 4 digits list every bill containing them, that one included
+    String no = (String) first.get("invoiceNo");
+    var exact = getList("/api/v1/pos/sales?invoiceNo=" + no, cashier);
+    assertThat(exact).singleElement().extracting(m -> m.get("invoiceNo")).isEqualTo(no);
+    String last4 = no.substring(no.length() - 4);
+    var part = getList("/api/v1/pos/sales?invoiceNo=" + last4, cashier);
+    assertThat(part).isNotEmpty().allSatisfy(m -> assertThat((String) m.get("invoiceNo")).contains(last4));
+    assertThat(part.get(0).get("invoiceNo")).asString().endsWith(last4);
+    assertThat(part).anyMatch(m -> no.equals(m.get("invoiceNo")) && m.get("createdAt") != null);
   }
 
   @Test void paymentsThatDoNotAddUp_areRejected_andStockIsUntouched() {
@@ -509,5 +519,32 @@ class PosFlowIT extends IntegrationTestBase {
     var exactAndChanged = (List<Map<String, Object>>) get("/api/v1/pos/products?q=" + code + "&updatedSince=" + before, cashier).getBody().get("items");
     assertThat(exactAndChanged).hasSize(1);
     assertThat(exactAndChanged.get(0).get("productId")).isEqualTo(dal);
+  }
+
+  @Test void theAdminSetsHowManyTilesTheTillShowsAndWhichItemsAreFixed() {
+    String admin = adminToken();
+    Map shop = get("/api/v1/pos/shop", cashier()).getBody();
+    assertThat(shop.get("tileCount")).isEqualTo(20);
+    assertThat((List<?>) shop.get("pinnedProducts")).isEmpty();
+    String rice = String.valueOf(riceId());
+    String dal = jdbc.queryForObject("select id::text from product where name_en = 'Toor Dal' limit 1", String.class);
+    var ok = call(HttpMethod.PUT, "/api/v1/admin/config", admin, Map.of("changes", List.of(
+        Map.of("key", "pos.tileCount", "value", "36"), Map.of("key", "pos.pinnedProducts", "value", dal + "," + rice))), null);
+    assertThat(ok.getStatusCode()).as(String.valueOf(ok.getBody())).isEqualTo(HttpStatus.OK);
+    try {
+      shop = get("/api/v1/pos/shop", cashier()).getBody();
+      assertThat(shop.get("tileCount")).isEqualTo(36);
+      assertThat((List<Object>) shop.get("pinnedProducts")).containsExactly(dal, rice);
+      var bad = call(HttpMethod.PUT, "/api/v1/admin/config", admin, Map.of("changes", List.of(Map.of("key", "pos.pinnedProducts", "value", "rice"))), null);
+      assertThat(bad.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+      var few = call(HttpMethod.PUT, "/api/v1/admin/config", admin, Map.of("changes", List.of(Map.of("key", "pos.tileCount", "value", "2"))), null);
+      assertThat(few.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+      // a cashier cannot change them
+      var cashierTry = call(HttpMethod.PUT, "/api/v1/admin/config", cashier(), Map.of("changes", List.of(Map.of("key", "pos.tileCount", "value", "40"))), null);
+      assertThat(cashierTry.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    } finally {
+      call(HttpMethod.PUT, "/api/v1/admin/config", admin, Map.of("changes", List.of(
+          Map.of("key", "pos.tileCount", "value", ""), Map.of("key", "pos.pinnedProducts", "value", ""))), null);
+    }
   }
 }

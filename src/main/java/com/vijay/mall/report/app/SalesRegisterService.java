@@ -134,6 +134,15 @@ public class SalesRegisterService {
     return new Register(r[0], r[1], src, totals(all), all.subList(start, end), p, s, end < all.size());
   }
 
+  /** The whole register of a range in one go (for the PDF / Excel download): every bill, newest first, with the totals. */
+  public Register registerAll(LocalDate from, LocalDate to, String source) {
+    LocalDate[] r = range(from, to);
+    String src = source(source);
+    List<Bill> all = bills(r[0], r[1], src, null);
+    all.sort(Comparator.comparing(Bill::at).reversed().thenComparing(Bill::billNo));
+    return new Register(r[0], r[1], src, totals(all), all, 0, all.size(), false);
+  }
+
   /** One bill with its items. */
   public BillDetail bill(String source, UUID id) {
     String src = source(source);

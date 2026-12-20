@@ -419,6 +419,9 @@ public class RuntimeSettings implements MeterBinder {
       throw bad(d, "is the long id from Meta's API setup page: digits only");
     } else if (d == Settings.UPDATE_REPOSITORY && !v.matches("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")) {
       throw bad(d, "must look like owner/name");
+    } else if (d == Settings.POS_PINNED_PRODUCTS
+        && !v.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(,[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})*")) {
+      throw bad(d, "must be product ids separated by commas");
     } else if (d == Settings.POS_SHORTCUTS) {
       shortcuts(d, parse(d, v));
     } else if (d == Settings.CLIENT_IP_HEADER && !v.matches("[A-Za-z0-9-]+")) {

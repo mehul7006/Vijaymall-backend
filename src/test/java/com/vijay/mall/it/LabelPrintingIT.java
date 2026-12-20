@@ -162,7 +162,7 @@ class LabelPrintingIT extends IntegrationTestBase {
         .isEqualTo(HttpStatus.BAD_REQUEST);
   }
 
-  @Test void templatesCrud_builtInsAreFixed_staffCanReadButNotChange() {
+  @Test void templatesCrud_builtInsResetToDefault_staffCanReadButNotChange() {
     String admin = adminToken();
     var list = get("/api/v1/admin/label-templates", admin);
     assertThat(list.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -182,7 +182,12 @@ class LabelPrintingIT extends IntegrationTestBase {
     body.put("heightMm", 45);
     var updated = call(HttpMethod.PUT, "/api/v1/admin/label-templates/" + id, admin, body, null);
     assertThat(updated.getBody()).containsEntry("heightMm", 45.0);
-    assertThat(call(HttpMethod.PUT, "/api/v1/admin/label-templates/" + THERMAL_50X25, admin, body, null).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+    // a built-in size can be changed (it keeps its name) and reset to the settings it came with
+    var builtIn = call(HttpMethod.PUT, "/api/v1/admin/label-templates/" + THERMAL_50X25, admin, body, null);
+    assertThat(builtIn.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(builtIn.getBody()).containsEntry("customized", true).containsEntry("name", "50 x 25 mm thermal");
+    assertThat(post("/api/v1/admin/label-templates/" + THERMAL_50X25 + "/reset", admin, Map.of()).getBody()).containsEntry("customized", false)
+        .containsEntry("heightMm", 25.0);
     assertThat(call(HttpMethod.DELETE, "/api/v1/admin/label-templates/" + THERMAL_50X25, admin, null, null).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
     assertThat(call(HttpMethod.DELETE, "/api/v1/admin/label-templates/" + id, token(CASHIER), null, null).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     assertThat(call(HttpMethod.DELETE, "/api/v1/admin/label-templates/" + id, admin, null, null).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);

@@ -1,3 +1,3 @@
-- Labels: on 100 x 50 mm and other large stickers the text now grows to fill the whole sticker (2 mm margin on every edge); smaller stickers get smaller letters. Long names are made a little smaller instead of being cut.
-- Labels: the price and MRP print bigger on TSC/TSPL printers (the printer's fonts are enlarged), and the barcode is centred when there are no dates or batch.
-- Labels: the shop logo now prints on thermal label printers (TSPL and ZPL), not only in PDF.
+- Return / refund: type only the last 4 digits of the bill (for example 0004). Matching bills show by themselves as you type, each with its date and time.
+- POS till: shows 20 product tiles by default. The owner can tap "Set tiles" on the till to change how many tiles show and to fix items at the front, in any order. Fixed items carry a red pin. A search still shows every match.
+- The tile number is also under Settings > Counter rules > "Product tiles on the till".

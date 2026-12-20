@@ -91,12 +91,17 @@ public class PosController {
   public record ShopView(String shopName, String address, String phone, String gstin, String stateCode, String upiId,
                          String invoicePrefix, String receiptFooter, String weighedPrefix, WeighedMode weighedMode,
                          String promise, String details, String roundOffMode, boolean autoPrintPaymentSlip, boolean whatsappBillsEnabled,
-                         boolean bankRequireAccount, String shortcuts) {
+                         boolean bankRequireAccount, String shortcuts, int tileCount, List<String> pinnedProducts) {
     static ShopView of(ShopSetting s, String roundOffMode, boolean autoPrintPaymentSlip, boolean whatsappBillsEnabled, boolean bankRequireAccount,
                        String shortcuts) {
+      return of(s, roundOffMode, autoPrintPaymentSlip, whatsappBillsEnabled, bankRequireAccount, shortcuts, 20, List.of());
+    }
+
+    static ShopView of(ShopSetting s, String roundOffMode, boolean autoPrintPaymentSlip, boolean whatsappBillsEnabled, boolean bankRequireAccount,
+                       String shortcuts, int tileCount, List<String> pinnedProducts) {
       return new ShopView(s.shopName(), s.address(), s.phone(), s.gstin(), s.stateCode(), s.upiId(), s.invoicePrefix(),
           s.receiptFooter(), s.weighedPrefix(), s.weighedMode(), s.promise(), s.details(), roundOffMode, autoPrintPaymentSlip, whatsappBillsEnabled,
-          bankRequireAccount, shortcuts);
+          bankRequireAccount, shortcuts, tileCount, pinnedProducts);
     }
   }
 
@@ -155,7 +160,9 @@ public class PosController {
   public ShopView shop() {
     return ShopView.of(shop.get(), pos.roundOffMode(), settings == null || settings.getBool(Settings.PRINT_AUTO_SLIP),
         whatsapp != null && whatsapp.enabled(), settings == null || settings.getBool(Settings.BANK_REQUIRE_ACCOUNT),
-        settings == null ? "" : settings.get(Settings.POS_SHORTCUTS));
+        settings == null ? "" : settings.get(Settings.POS_SHORTCUTS), settings == null ? 20 : settings.getInt(Settings.POS_TILE_COUNT),
+        settings == null ? List.of() : java.util.Arrays.stream(settings.get(Settings.POS_PINNED_PRODUCTS).split(","))
+            .map(String::strip).filter(x -> !x.isEmpty()).toList());
   }
 
   private RuntimeSettings settings;
