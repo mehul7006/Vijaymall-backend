@@ -161,4 +161,36 @@ class BankStatementIT extends IntegrationTestBase {
     call(HttpMethod.POST, "/api/v1/admin/reports/day-book/opening", admin, Map.of("bankPaise", bank0, "bankAccountId", bank), null);
     post(ACC + "/" + bank + "/deactivate", admin, null);
   }
+
+  @Test void allBankMoneyMatchesTheBankSideOfTheDayBook() {
+    String admin = adminToken();
+    LocalDate today = today();
+    // UPI on a QR that is NOT switched to "straight to bank", and a card payment: both are bank money in the day book
+    String qr = account(admin, "UPI", null);
+    restock("Basmati Rice", 5);
+    var sale = call(HttpMethod.POST, "/api/v1/pos/sales", token(CASHIER), Map.of("cart", Map.of("items", List.of(Map.of("productId", riceId(), "qty", 2))),
+        "payments", List.of(Map.of("mode", "UPI", "amountPaise", 12500, "reference", "UTR-ALL1", "moneyAccountId", qr),
+            Map.of("mode", "CASH", "amountPaise", 12500))), UUID.randomUUID().toString());
+    assertThat(sale.getStatusCode()).as(String.valueOf(sale.getBody())).isEqualTo(HttpStatus.CREATED);
+    String invoice = (String) sale.getBody().get("invoiceNo");
+
+    Map dayBook = get("/api/v1/admin/reports/day-book?from=" + today.minusDays(2) + "&to=" + today, admin).getBody();
+    Map t = (Map) dayBook.get("totals");
+    var res = get("/api/v1/admin/reports/day-book/bank-statement?from=" + today.minusDays(2) + "&to=" + today, admin);
+    assertThat(res.getStatusCode()).as(String.valueOf(res.getBody())).isEqualTo(HttpStatus.OK);
+    Map s = res.getBody();
+    assertThat(n(s.get("openingPaise"))).isEqualTo(n(t.get("openingBankPaise")));
+    assertThat(n(s.get("creditPaise"))).isEqualTo(n(t.get("receivedBankPaise")));
+    assertThat(n(s.get("debitPaise"))).isEqualTo(n(t.get("paidBankPaise")));
+    assertThat(n(s.get("closingPaise"))).isEqualTo(n(t.get("closingBankPaise")));
+    List<Map> days = (List<Map>) s.get("days");
+    assertThat(days).hasSize(3);
+    List<Map> lines = (List<Map>) days.get(2).get("lines");
+    assertThat(lines).anyMatch(l -> ((String) l.get("particulars")).contains(invoice) && n(l.get("creditPaise")) == 12500);
+    for (int i = 1; i < days.size(); i++) assertThat(n(days.get(i).get("openingPaise"))).isEqualTo(n(days.get(i - 1).get("closingPaise")));
+
+    var pdf = download("/api/v1/admin/reports/day-book/bank-statement/export?format=pdf", admin);
+    assertThat(new String(pdf.getBody(), 0, 5, StandardCharsets.ISO_8859_1)).isEqualTo("%PDF-");
+    assertThat(get("/api/v1/admin/reports/day-book/bank-statement", token(CASHIER)).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+  }
 }

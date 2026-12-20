@@ -5,6 +5,7 @@ import com.vijay.mall.common.export.ReportDoc;
 import com.vijay.mall.common.export.ReportExports;
 import com.vijay.mall.common.xlsx.XlsxSheet;
 import com.vijay.mall.common.xlsx.XlsxSheet.Style;
+import com.vijay.mall.payment.app.BankStatementService;
 import com.vijay.mall.payment.app.MoneyAccountService;
 import com.vijay.mall.pos.app.ShopService;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -42,6 +43,12 @@ public class DayBookService {
   private final ShopService shop;
   private final Clock clock;
   private MoneyAccountService accounts;
+
+  private BankStatementService statements;
+
+  /** Writes the all-bank statement as PDF or Excel. */
+  @org.springframework.beans.factory.annotation.Autowired
+  void setStatements(BankStatementService statements) { this.statements = statements; }
 
   /** Posts the balance corrections of {@link #setOpening}. */
   @org.springframework.beans.factory.annotation.Autowired
@@ -148,6 +155,60 @@ public class DayBookService {
       post(actor, bank, bankPaise - now.openingBankPaise(), "Bank opening of " + day + " set to Rs " + rupees(bankPaise), extra, at);
     }
     return report(d, d);
+  }
+
+  /**
+   * All the shop's bank money as one passbook: exactly the bank side of the day book (UPI, card and online receipts, udhar received by
+   * UPI or bank, supplier payments and expenses paid by bank, refunds, bank entries), day by day with the opening, running balance and
+   * closing. Whichever UPI QR, card machine or bank account a payment was tagged to, it shows here, so the totals match the day book.
+   */
+  public BankStatementService.Statement bankStatement(LocalDate from, LocalDate to) {
+    DayBook d = report(from, to);
+    record Move(Line l, boolean credit) {}
+    List<Move> moves = new ArrayList<>();
+    for (Line l : d.receipts()) if (l.bankPaise() != 0) moves.add(new Move(l, l.bankPaise() > 0));
+    for (Line l : d.payments()) if (l.bankPaise() != 0) moves.add(new Move(l, l.bankPaise() < 0));
+    moves.sort(Comparator.comparing((Move m) -> m.l().at()).thenComparing(m -> m.l().ref()));
+    long balance = d.totals().openingBankPaise(), totalIn = 0, totalOut = 0;
+    List<BankStatementService.Day> days = new ArrayList<>();
+    int i = 0;
+    for (LocalDate day = d.from(); !day.isAfter(d.to()); day = day.plusDays(1)) {
+      Instant end = day.plusDays(1).atStartOfDay(SHOP).toInstant();
+      long open = balance, in = 0, out = 0;
+      List<BankStatementService.Line> lines = new ArrayList<>();
+      while (i < moves.size() && moves.get(i).l().at().isBefore(end)) {
+        Move m = moves.get(i++);
+        long amt = Math.abs(m.l().bankPaise());
+        if (m.credit()) { in += amt; balance += amt; }
+        else { out += amt; balance -= amt; }
+        lines.add(new BankStatementService.Line(m.l().at(), m.l().kind(), m.l().kind(), particulars(m.l()), m.credit() ? amt : 0, m.credit() ? 0 : amt, balance));
+      }
+      totalIn += in;
+      totalOut += out;
+      days.add(new BankStatementService.Day(day, open, in, out, balance, lines));
+    }
+    return new BankStatementService.Statement(null, "All bank money (UPI, card, online, bank)", "ALL_BANK", "", d.from(), d.to(),
+        d.totals().openingBankPaise(), totalIn, totalOut, balance, days, false);
+  }
+
+  /** The all-bank statement as a PDF or Excel report. */
+  public ReportDoc bankStatementDocument(BankStatementService.Statement s) { return statements.document(s); }
+
+  private static String particulars(Line l) {
+    String what = switch (l.kind()) {
+      case "COUNTER_BILL" -> "Counter bill";
+      case "ONLINE_ORDER" -> "Online order";
+      case "UDHAR_RECEIVED" -> "Udhar received";
+      case "SUPPLIER_REFUND" -> "Refund from supplier";
+      case "SUPPLIER" -> "Paid to supplier";
+      case "EXPENSE" -> "Expense: " + l.head();
+      case "COUNTER_REFUND", "ONLINE_REFUND" -> "Refund to customer";
+      case "BALANCE_CORRECTION" -> "Opening balance changed";
+      default -> l.head();
+    };
+    List<String> parts = new ArrayList<>();
+    for (String p : new String[] {what, l.ref(), l.party(), l.how()}) if (p != null && !p.isBlank()) parts.add(p.strip());
+    return String.join(" · ", parts);
   }
 
   private void post(UUID actor, UUID account, long diff, String text, String extra, Instant at) {

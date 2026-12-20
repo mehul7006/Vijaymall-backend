@@ -1,4 +1,2 @@
-- Day book (rojmel): new "Change opening balance" button. Enter the real cash in the drawer and the bank passbook balance for a day; the day before closes at that figure and every later day follows.
-- New Bank statement (passbook), under Purchasing and money: day by day opening balance, every credit (money in) and debit (money out) with running balance, and closing balance. UPI, card, online, udhar received, supplier payments, expenses and refunds all show. Download as PDF or Excel.
-- Bank statement: "Set opening balance" to match the passbook, and "Add entry" for bank charges, interest, owner money in / out, loans, transfers and other income or payments.
-- UPI QR or card machine accounts: new switch "Money reaches the bank straight away" so their receipts show in the bank statement.
+- Bank statement: new first view "All bank money (UPI + card + bank)". It shows every UPI, card, online and bank payment, whichever UPI QR, card machine or bank account it was saved to, so its opening, money in, money out and closing always match the bank side of the day book.
+- "Set opening balance", "Add entry" and PDF / Excel download work on this view too. Tap one account to see only that account.

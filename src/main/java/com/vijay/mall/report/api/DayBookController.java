@@ -38,6 +38,23 @@ public class DayBookController {
     return book.setOpening(com.vijay.mall.common.security.CurrentUser.id(), b.date(), b.cashPaise(), b.bankPaise(), b.bankAccountId(), b.note());
   }
 
+  /** All the shop's bank money as one passbook (the bank side of the day book), day by day; one day when only one date is given. */
+  @GetMapping("/bank-statement")
+  public com.vijay.mall.payment.app.BankStatementService.Statement bankStatement(
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+    return book.bankStatement(from, to);
+  }
+
+  /** The same passbook as a PDF ({@code format=pdf}) or Excel ({@code format=xlsx}) file. */
+  @GetMapping("/bank-statement/export")
+  public ResponseEntity<byte[]> bankStatementExport(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                                    @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+                                                    @RequestParam(defaultValue = "pdf") String format) {
+    var s = book.bankStatement(from, to);
+    return ReportExports.download(book.bankStatementDocument(s), format, "BANK_STATEMENT_ALL_" + s.from() + (s.from().equals(s.to()) ? "" : "_" + s.to()));
+  }
+
   /** The same as a PDF ({@code format=pdf}) or Excel ({@code format=xlsx}) file. */
   @GetMapping("/export")
   public ResponseEntity<byte[]> export(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
