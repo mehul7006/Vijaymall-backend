@@ -28,6 +28,16 @@ public class DayBookController {
     return book.report(from, to);
   }
 
+  /** Request body of a day's opening balance; a figure left out stays as it is. */
+  @io.swagger.v3.oas.annotations.media.Schema(name = "DayBookOpeningBody")
+  public record OpeningBody(LocalDate date, Long cashPaise, Long bankPaise, java.util.UUID bankAccountId, String note) {}
+
+  /** Changes the opening cash and / or bank balance of a day to the real figures; returns that day's day book. */
+  @org.springframework.web.bind.annotation.PostMapping("/opening")
+  public DayBookService.DayBook opening(@org.springframework.web.bind.annotation.RequestBody OpeningBody b) {
+    return book.setOpening(com.vijay.mall.common.security.CurrentUser.id(), b.date(), b.cashPaise(), b.bankPaise(), b.bankAccountId(), b.note());
+  }
+
   /** The same as a PDF ({@code format=pdf}) or Excel ({@code format=xlsx}) file. */
   @GetMapping("/export")
   public ResponseEntity<byte[]> export(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,

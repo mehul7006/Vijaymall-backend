@@ -1,6 +1,4 @@
-- Every report can now be downloaded as PDF or Excel: press "Download PDF" or "Download Excel" after choosing the period. Day book, sales register, P&L and balance sheet, GST, purchases, stock, expiry, expenses, udhar, bank book, staff register, cash drawer shifts, audit log and more.
-- New Day book (rojmel): money received bill wise (cash, bank, udhar) and money paid to suppliers and for expenses, with supplier-wise and expense-type totals and opening / closing balance. Today, yesterday, this week, this month, last month or any dates.
-- POS: after each bill it asks "Print the bill?" (Enter = Yes, Esc = No).
-- 100 x 50 labels: 2 mm more margin on the right so the last letters are not cut.
-- Reports: wide tables have a scroll bar you can drag, and the bill popup is wider.
-- Expenses screen: fixed the rupee sign shown twice.
+- Day book (rojmel): new "Change opening balance" button. Enter the real cash in the drawer and the bank passbook balance for a day; the day before closes at that figure and every later day follows.
+- New Bank statement (passbook), under Purchasing and money: day by day opening balance, every credit (money in) and debit (money out) with running balance, and closing balance. UPI, card, online, udhar received, supplier payments, expenses and refunds all show. Download as PDF or Excel.
+- Bank statement: "Set opening balance" to match the passbook, and "Add entry" for bank charges, interest, owner money in / out, loans, transfers and other income or payments.
+- UPI QR or card machine accounts: new switch "Money reaches the bank straight away" so their receipts show in the bank statement.

@@ -96,6 +96,8 @@ public class MoneyAccountService {
     if (a.settlesToAccountId() != null && a.settlesToAccountId().equals(id)) throw ApiException.validation("settlesToAccountId", "an account cannot settle into itself");
     if (repo.nameTaken(a.name(), id)) throw duplicate();
     repo.update(a, clock.instant());
+    // paid "straight into the bank" needs a bank to go to
+    if (old.directToBank() && (a.settlesToAccountId() == null || !SETTLING_KINDS.contains(a.kind()))) repo.setDirectToBank(id, false, clock.instant());
     audit.log(actor, "UPDATE", "money_account", id, a.name() + " kind=" + a.kind());
     return get(id);
   }
@@ -177,23 +179,58 @@ public class MoneyAccountService {
    */
   @Transactional
   public MoneyAccountRepository.Entry addEntry(UUID actor, UUID accountId, String direction, long amountPaise, Instant at, String note) {
+    return addEntry(actor, accountId, direction, amountPaise, at, note, null);
+  }
+
+  /** What a hand-entered movement is; each goes one way only, except a balance correction or opening balance. */
+  public static final Map<String, String> ENTRY_CATEGORIES = Map.ofEntries(Map.entry("BANK_CHARGE", "OUT"), Map.entry("INTEREST", "IN"),
+      Map.entry("OWNER_IN", "IN"), Map.entry("OWNER_OUT", "OUT"), Map.entry("LOAN_IN", "IN"), Map.entry("LOAN_OUT", "OUT"),
+      Map.entry("TRANSFER_IN", "IN"), Map.entry("TRANSFER_OUT", "OUT"), Map.entry("OTHER_IN", "IN"), Map.entry("OTHER_OUT", "OUT"),
+      Map.entry("OPENING", ""), Map.entry("BALANCE_CORRECTION", ""));
+
+  /**
+   * Adds a hand-entered movement with a {@code category} from {@link #ENTRY_CATEGORIES} (or null for none).
+   * @throws ApiException 400 when the category is unknown or goes the other way
+   */
+  @Transactional
+  public MoneyAccountRepository.Entry addEntry(UUID actor, UUID accountId, String direction, long amountPaise, Instant at, String note, String category) {
     get(accountId);
+    String cat = category == null || category.isBlank() ? null : category.strip().toUpperCase(Locale.ROOT);
     String dir = direction == null ? "" : direction.strip().toUpperCase(Locale.ROOT);
     String text = note == null ? "" : note.strip();
     Map<String, String> problems = new LinkedHashMap<>();
     if (!dir.equals("IN") && !dir.equals("OUT")) problems.put("direction", "IN or OUT");
     if (amountPaise <= 0 || amountPaise > MAX_ENTRY_PAISE) problems.put("amountPaise", "must be between 1 and " + MAX_ENTRY_PAISE);
     if (text.length() > 200) problems.put("note", "at most 200 characters");
+    if (cat != null && !ENTRY_CATEGORIES.containsKey(cat)) problems.put("category", "unknown");
+    else if (cat != null && !ENTRY_CATEGORIES.get(cat).isEmpty() && !ENTRY_CATEGORIES.get(cat).equals(dir)) {
+      problems.put("direction", ENTRY_CATEGORIES.get(cat).equals("IN") ? "this is money in" : "this is money out");
+    }
     if (problems.size() == 1) {
       var only = problems.entrySet().iterator().next();
       throw ApiException.validation(only.getKey(), only.getValue());
     }
     if (!problems.isEmpty()) throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Please check the highlighted fields", Map.of("fields", problems));
     Instant now = clock.instant();
-    var e = new MoneyAccountRepository.Entry(UUID.randomUUID(), accountId, at == null ? now : at, dir, amountPaise, null, null, text, actor);
+    var e = new MoneyAccountRepository.Entry(UUID.randomUUID(), accountId, at == null ? now : at, dir, amountPaise, null, null, text, actor, cat);
     repo.insertEntry(e, now);
-    audit.log(actor, "MONEY_ENTRY", "money_account", accountId, dir + " amountPaise=" + amountPaise);
+    audit.log(actor, "MONEY_ENTRY", "money_account", accountId, dir + " amountPaise=" + amountPaise + (cat == null ? "" : " " + cat));
     return e;
+  }
+
+  /**
+   * Says whether a UPI QR, card machine or gateway is paid straight into the bank it settles to (a shop QR or soundbox: no payout file).
+   * Its receipts then show in that bank's book as they come in, and payout files for it are not counted again.
+   * @throws ApiException 400 when the account is of another kind or has no bank to settle to
+   */
+  @Transactional
+  public Account setDirectToBank(UUID actor, UUID id, boolean on) {
+    Account a = get(id);
+    if (on && !SETTLING_KINDS.contains(a.kind())) throw ApiException.validation("directToBank", "only a UPI, card machine or gateway account");
+    if (on && a.settlesToAccountId() == null) throw ApiException.validation("settlesToAccountId", "choose the bank it pays into first");
+    repo.setDirectToBank(id, on, clock.instant());
+    audit.log(actor, "UPDATE", "money_account", id, "directToBank=" + on);
+    return get(id);
   }
 
   /**

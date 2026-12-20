@@ -246,14 +246,14 @@ public class BankReportRepository {
         + " union all select rt.created_at, 'REFUND', 'OUT', x.amount_paise, 'COUNTER_REFUND', x.id::text, 'Counter refund ' || rt.credit_note_no "
         + "from pos_refund_payment x join pos_return rt on rt.id = x.return_id where x.money_account_id = :id and " + timeFilter.apply("rt.created_at")
         + " union all select coalesce(s.settled_at, s.created_at), 'PAYOUT', 'OUT', s.net_paise, 'SETTLEMENT', s.id::text, 'Payout ' || coalesce(s.utr, s.provider_settlement_id) "
-        + "from settlement s join money_account a on a.id = s.money_account_id where s.money_account_id = :id and a.kind in ('GATEWAY','CARD_TERMINAL','UPI') and "
-        + timeFilter.apply("coalesce(s.settled_at, s.created_at)")
+        + "from settlement s join money_account a on a.id = s.money_account_id where s.money_account_id = :id and a.kind in ('GATEWAY','CARD_TERMINAL','UPI') "
+        + "and not a.direct_to_bank and " + timeFilter.apply("coalesce(s.settled_at, s.created_at)")
         + " union all select coalesce(s.settled_at, s.created_at), 'FEE', 'OUT', s.fee_paise + s.tax_paise, 'SETTLEMENT', s.id::text || ':fee', 'Fee and GST ' || coalesce(s.utr, s.provider_settlement_id) "
         + "from settlement s join money_account a on a.id = s.money_account_id where s.money_account_id = :id and a.kind in ('GATEWAY','CARD_TERMINAL','UPI') "
-        + "and s.fee_paise + s.tax_paise > 0 and " + timeFilter.apply("coalesce(s.settled_at, s.created_at)")
+        + "and not a.direct_to_bank and s.fee_paise + s.tax_paise > 0 and " + timeFilter.apply("coalesce(s.settled_at, s.created_at)")
         + " union all select coalesce(s.settled_at, s.created_at), 'PAYOUT', 'IN', s.net_paise, 'SETTLEMENT', s.id::text || ':in', 'Payout ' || coalesce(s.utr, s.provider_settlement_id) "
-        + "from settlement s join money_account a on a.id = s.money_account_id where a.settles_to_account_id = :id and a.kind in ('GATEWAY','CARD_TERMINAL','UPI') and "
-        + timeFilter.apply("coalesce(s.settled_at, s.created_at)")
+        + "from settlement s join money_account a on a.id = s.money_account_id where a.settles_to_account_id = :id and a.kind in ('GATEWAY','CARD_TERMINAL','UPI') "
+        + "and not a.direct_to_bank and " + timeFilter.apply("coalesce(s.settled_at, s.created_at)")
         + " union all select cl.created_at, 'RECEIPT', 'IN', l.amount_paise, 'CREDIT_REPAYMENT', l.id::text, 'Credit repayment ' || cl.receipt_no || ' ' || l.mode "
         + "from credit_payment_line l join credit_payment cl on cl.id = l.payment_id where l.money_account_id = :id and " + timeFilter.apply("cl.created_at")
         + " union all select p.paid_at, 'PAYMENT', 'OUT', p.amount_paise, 'SUPPLIER_PAYMENT', p.id::text, 'Supplier ' || pu.supplier_name || ' ' || p.mode "
@@ -261,8 +261,46 @@ public class BankReportRepository {
         + "where p.money_account_id = :id and p.mode <> 'CREDIT_NOTE' and p.reference <> 'LEGACY' and " + timeFilter.apply("p.paid_at")
         + " union all select f.received_at, 'RECEIPT', 'IN', f.amount_paise, 'SUPPLIER_REFUND', f.id::text, 'Supplier refund ' || f.mode "
         + "|| case when f.reference = '' then '' else ' ' || f.reference end from supplier_refund f where f.money_account_id = :id and " + timeFilter.apply("f.received_at")
-        + " union all select e.at, 'ENTRY', e.direction, e.amount_paise, coalesce(e.source_type, 'MANUAL'), e.id::text, e.note from money_account_entry e "
-        + "where e.money_account_id = :id and " + timeFilter.apply("e.at");
+        + " union all select e.at, 'ENTRY', e.direction, e.amount_paise, coalesce(e.source_type, 'MANUAL'), e.id::text, " + ENTRY_TEXT + " from money_account_entry e "
+        + "where e.money_account_id = :id and " + timeFilter.apply("e.at")
+        // a UPI QR or card machine paid straight into this bank: its money shows here as it comes in ...
+        + " union all select r.at, case when r.dir = 'IN' then 'RECEIPT' else 'REFUND' end, r.dir, r.amt, r.src, r.sid || ':bank', r.descr || ' (' || a.name || ')' "
+        + "from (" + feederMoves(timeFilter) + ") r join money_account a on a.id = r.acc where a.settles_to_account_id = :id and a.direct_to_bank"
+        // ... and leaves the QR or machine's own book at once, so that book stays at zero
+        + " union all select r.at, 'TRANSFER', case when r.dir = 'IN' then 'OUT' else 'IN' end, r.amt, 'TO_BANK', r.sid || ':move', "
+        + "'To ' || b.name || ': ' || r.descr from (" + feederMoves(timeFilter) + ") r join money_account a on a.id = r.acc "
+        + "join money_account b on b.id = a.settles_to_account_id where r.acc = :id and a.direct_to_bank";
+  }
+
+  /** How a hand-entered movement reads: its category, then the note. */
+  private static final String ENTRY_TEXT = "case coalesce(e.category, '') when 'BANK_CHARGE' then 'Bank charges' when 'INTEREST' then 'Interest received' "
+      + "when 'OWNER_IN' then 'Owner added money' when 'OWNER_OUT' then 'Owner took money' when 'LOAN_IN' then 'Loan received' "
+      + "when 'LOAN_OUT' then 'Loan repaid' when 'TRANSFER_IN' then 'Transfer in' when 'TRANSFER_OUT' then 'Transfer out' "
+      + "when 'OPENING' then 'Opening balance' when 'BALANCE_CORRECTION' then 'Balance correction' when 'OTHER_IN' then 'Other income' "
+      + "when 'OTHER_OUT' then 'Other payment' else '' end || case when e.category is null or e.note = '' then e.note else ' - ' || e.note end";
+
+  /** Money taken and paid back on any account (with {@code acc}): online and counter payments, udhar repayments and refunds. */
+  private static String feederMoves(UnaryOperator<String> timeFilter) {
+    return "select p.captured_at at, 'IN' dir, p.amount_paise amt, 'ONLINE_PAYMENT' src, p.id::text sid, 'Online payment' descr, p.money_account_id acc "
+        + "from payment p where p.status in ('CAPTURED','REFUNDED') and " + timeFilter.apply("p.captured_at")
+        + " union all select s.created_at, 'IN', pp.amount_paise, 'COUNTER_PAYMENT', pp.id::text, 'Counter ' || pp.mode || ' ' || s.invoice_no, pp.money_account_id "
+        + "from pos_payment pp join pos_sale s on s.id = pp.sale_id where " + timeFilter.apply("s.created_at")
+        + " union all select cl.created_at, 'IN', l.amount_paise, 'CREDIT_REPAYMENT', l.id::text, 'Credit repayment ' || cl.receipt_no || ' ' || l.mode, l.money_account_id "
+        + "from credit_payment_line l join credit_payment cl on cl.id = l.payment_id where " + timeFilter.apply("cl.created_at")
+        + " union all select r.created_at, 'OUT', r.amount_paise, 'ONLINE_REFUND', r.id::text, 'Online refund', r.money_account_id from refund r "
+        + "where r.status <> 'FAILED' and " + timeFilter.apply("r.created_at")
+        + " union all select rt.created_at, 'OUT', x.amount_paise, 'COUNTER_REFUND', x.id::text, 'Counter refund ' || rt.credit_note_no, x.money_account_id "
+        + "from pos_refund_payment x join pos_return rt on rt.id = x.return_id where " + timeFilter.apply("rt.created_at");
+  }
+
+  /** Every line of one account in {@code [from, to)}, oldest first with the running balance, at most {@code limit} (one more says "cut"). */
+  public List<BookRow> lines(UUID account, Instant from, Instant to, long opening, int limit) {
+    String events = bookEvents(c -> c + " >= :f and " + c + " < :t");
+    return jdbc.sql("select * from (select at, type, dir, amt, src, sid, descr, :opening + sum(case when dir = 'IN' then amt else -amt end) "
+        + "over (order by at, type, sid rows unbounded preceding) balance from (" + events + ") b) r order by at, type, sid limit :n")
+        .param("id", account).param("f", ts(from)).param("t", ts(to)).param("opening", opening).param("n", limit + 1)
+        .query((rs, i) -> new BookRow(instant(rs, "at"), rs.getString("type"), rs.getString("dir"), rs.getLong("amt"), rs.getString("src"),
+            rs.getString("sid"), rs.getString("descr"), rs.getLong("balance"))).list();
   }
 
   /** The balance of an account before {@code from}: everything that came in minus everything that went out. */

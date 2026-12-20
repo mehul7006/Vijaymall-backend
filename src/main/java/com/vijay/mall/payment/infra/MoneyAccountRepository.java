@@ -26,16 +26,29 @@ public class MoneyAccountRepository {
    * @param identifier last four digits, a UPI id or a terminal id
    * @param ifsc the bank's IFSC code (BANK accounts only, upper case), or null
    * @param settlesToAccountId the bank account a gateway, UPI or card terminal pays out into
+   * @param directToBank a UPI QR or card machine whose money lands in {@code settlesToAccountId} straight away: its receipts show in that bank
    */
   public record Account(UUID id, String name, String kind, String provider, String identifier, String ifsc, UUID settlesToAccountId,
-                        boolean active, String note, Instant createdAt, Instant updatedAt) {}
+                        boolean active, String note, Instant createdAt, Instant updatedAt, boolean directToBank) {
+    /** An account that is not paid straight into a bank. */
+    public Account(UUID id, String name, String kind, String provider, String identifier, String ifsc, UUID settlesToAccountId, boolean active,
+                   String note, Instant createdAt, Instant updatedAt) {
+      this(id, name, kind, provider, identifier, ifsc, settlesToAccountId, active, note, createdAt, updatedAt, false);
+    }
+  }
 
   /** A hand-entered movement on an account. {@code sourceType} is free for other modules (for example PURCHASE_PAYMENT). */
   @Schema(name = "MoneyAccountEntry")
   public record Entry(UUID id, UUID moneyAccountId, Instant at, String direction, long amountPaise, String sourceType, String sourceId,
-                      String note, UUID createdBy) {}
+                      String note, UUID createdBy, String category) {
+    /** An entry without a category. */
+    public Entry(UUID id, UUID moneyAccountId, Instant at, String direction, long amountPaise, String sourceType, String sourceId, String note,
+                 UUID createdBy) {
+      this(id, moneyAccountId, at, direction, amountPaise, sourceType, sourceId, note, createdBy, null);
+    }
+  }
 
-  private static final String COLUMNS = "id, name, kind, provider, identifier, ifsc, settles_to_account_id, active, note, created_at, updated_at";
+  private static final String COLUMNS = "id, name, kind, provider, identifier, ifsc, settles_to_account_id, active, note, created_at, updated_at, direct_to_bank";
 
   private final JdbcClient jdbc;
 
@@ -49,7 +62,7 @@ public class MoneyAccountRepository {
   private Account row(ResultSet rs, int i) throws SQLException {
     return new Account(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("kind"), rs.getString("provider"),
         rs.getString("identifier"), rs.getString("ifsc"), rs.getObject("settles_to_account_id", UUID.class), rs.getBoolean("active"), rs.getString("note"),
-        instant(rs, "created_at"), instant(rs, "updated_at"));
+        instant(rs, "created_at"), instant(rs, "updated_at"), rs.getBoolean("direct_to_bank"));
   }
 
   /** One account. */
@@ -141,6 +154,13 @@ public class MoneyAccountRepository {
         .param("now", Timestamp.from(now)).param("id", id).update();
   }
 
+  /** Marks a UPI QR or card machine as paid straight into its bank (or not). */
+  @Transactional
+  public void setDirectToBank(UUID id, boolean on, Instant now) {
+    jdbc.sql("update money_account set direct_to_bank = :on, updated_at = :now where id = :id").param("on", on).param("now", Timestamp.from(now))
+        .param("id", id).update();
+  }
+
   /** Deletes an account; the caller has checked {@link #referenced}. */
   @Transactional
   public void delete(UUID id) { jdbc.sql("delete from money_account where id = :id").param("id", id).update(); }
@@ -165,8 +185,8 @@ public class MoneyAccountRepository {
   /** Adds a hand-entered movement; false when the same source was already posted (a retry). */
   @Transactional
   public boolean insertEntry(Entry e, Instant now) {
-    return jdbc.sql("insert into money_account_entry (id, money_account_id, at, direction, amount_paise, source_type, source_id, note, created_by, created_at) "
-        + "values (:id, :acc, :at, :dir, :amt, :st, :sid, :note, :by, :now) on conflict do nothing")
+    return jdbc.sql("insert into money_account_entry (id, money_account_id, at, direction, amount_paise, source_type, source_id, note, created_by, created_at, category) "
+        + "values (:id, :acc, :at, :dir, :amt, :st, :sid, :note, :by, :now, :cat) on conflict do nothing").param("cat", e.category())
         .param("id", e.id()).param("acc", e.moneyAccountId()).param("at", Timestamp.from(e.at())).param("dir", e.direction())
         .param("amt", e.amountPaise()).param("st", e.sourceType()).param("sid", e.sourceId()).param("note", e.note()).param("by", e.createdBy())
         .param("now", Timestamp.from(now)).update() == 1;
@@ -174,9 +194,9 @@ public class MoneyAccountRepository {
 
   /** One entry. */
   public Optional<Entry> findEntry(UUID id) {
-    return jdbc.sql("select id, money_account_id, at, direction, amount_paise, source_type, source_id, note, created_by from money_account_entry where id = :id")
+    return jdbc.sql("select id, money_account_id, at, direction, amount_paise, source_type, source_id, note, created_by, category from money_account_entry where id = :id")
         .param("id", id).query((rs, i) -> new Entry(rs.getObject("id", UUID.class), rs.getObject("money_account_id", UUID.class), instant(rs, "at"),
             rs.getString("direction"), rs.getLong("amount_paise"), rs.getString("source_type"), rs.getString("source_id"), rs.getString("note"),
-            rs.getObject("created_by", UUID.class))).optional();
+            rs.getObject("created_by", UUID.class), rs.getString("category"))).optional();
   }
 }

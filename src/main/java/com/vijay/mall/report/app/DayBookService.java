@@ -5,6 +5,7 @@ import com.vijay.mall.common.export.ReportDoc;
 import com.vijay.mall.common.export.ReportExports;
 import com.vijay.mall.common.xlsx.XlsxSheet;
 import com.vijay.mall.common.xlsx.XlsxSheet.Style;
+import com.vijay.mall.payment.app.MoneyAccountService;
 import com.vijay.mall.pos.app.ShopService;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.sql.ResultSet;
@@ -21,6 +22,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Function;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -39,6 +41,11 @@ public class DayBookService {
   private final JdbcClient jdbc;
   private final ShopService shop;
   private final Clock clock;
+  private MoneyAccountService accounts;
+
+  /** Posts the balance corrections of {@link #setOpening}. */
+  @org.springframework.beans.factory.annotation.Autowired
+  void setAccounts(MoneyAccountService accounts) { this.accounts = accounts; }
 
   /** Creates the service. */
   public DayBookService(JdbcClient jdbc, ShopService shop, Clock clock) {
@@ -108,6 +115,49 @@ public class DayBookService {
     return new DayBook(shop.get().shopName(), f, t, in, out, group(in, Line::head), group(only(out, "SUPPLIER"), Line::party),
         group(only(out, "EXPENSE"), Line::head),
         new Totals(oc, ob, rc, rb, ud, pc, pb, rc - pc, rb - pb, oc + rc - pc, ob + rb - pb));
+  }
+
+  /**
+   * Changes the opening cash and / or bank balance of {@code date} (today when null) to the real figures (the money counted in the drawer,
+   * the bank passbook). The difference is posted as an "Opening balance changed" entry just before the day starts, on the cash drawer for
+   * cash and on {@code bankAccountId} (or the first bank account) for bank; so the day before closes at the new figure and every later day
+   * moves with it. A null figure is left as it is.
+   * @return the day book of that day
+   * @throws ApiException 400 for a future date, an amount out of range or no account to post to
+   */
+  @Transactional
+  public DayBook setOpening(UUID actor, LocalDate date, Long cashPaise, Long bankPaise, UUID bankAccountId, String note) {
+    LocalDate d = date == null ? today() : date;
+    if (d.isAfter(today())) throw ApiException.validation("date", "must not be in the future");
+    String extra = note == null ? "" : note.strip();
+    if (extra.length() > 120) throw ApiException.validation("note", "at most 120 characters");
+    Totals now = report(d, d).totals();
+    Instant at = d.atStartOfDay(SHOP).toInstant().minusSeconds(1);
+    String day = ReportExports.day(d);
+    if (cashPaise != null && cashPaise != now.openingCashPaise()) {
+      UUID cash = jdbc.sql("select id from money_account where active and kind = 'CASH' order by created_at, id limit 1").query(UUID.class).optional()
+          .orElseThrow(() -> ApiException.validation("cashPaise", "add a cash account first"));
+      post(actor, cash, cashPaise - now.openingCashPaise(), "Cash opening of " + day + " set to Rs " + rupees(cashPaise), extra, at);
+    }
+    if (bankPaise != null && bankPaise != now.openingBankPaise()) {
+      UUID bank = bankAccountId != null
+          ? jdbc.sql("select id from money_account where id = :id and active and kind = 'BANK'").param("id", bankAccountId).query(UUID.class).optional()
+              .orElseThrow(() -> ApiException.validation("bankAccountId", "must be an active bank account"))
+          : jdbc.sql("select id from money_account where active and kind = 'BANK' order by created_at, id limit 1").query(UUID.class).optional()
+              .orElseThrow(() -> ApiException.validation("bankPaise", "add a bank account first (Bank and settlements)"));
+      post(actor, bank, bankPaise - now.openingBankPaise(), "Bank opening of " + day + " set to Rs " + rupees(bankPaise), extra, at);
+    }
+    return report(d, d);
+  }
+
+  private void post(UUID actor, UUID account, long diff, String text, String extra, Instant at) {
+    if (Math.abs(diff) > MoneyAccountService.MAX_ENTRY_PAISE) throw ApiException.validation("amount", "too large");
+    accounts.addEntry(actor, account, diff > 0 ? "IN" : "OUT", Math.abs(diff), at, extra.isEmpty() ? text : text + " - " + extra, "BALANCE_CORRECTION");
+  }
+
+  private static String rupees(long paise) {
+    long a = Math.abs(paise);
+    return (paise < 0 ? "-" : "") + a / 100 + "." + String.format("%02d", a % 100);
   }
 
   /** Every movement in {@code [a, b)}: money in to {@code in}, money out to {@code out}. */
@@ -183,11 +233,15 @@ public class DayBookService {
   /** Hand-entered movements of the money accounts (not the ones other modules post, such as expenses). */
   private List<Line> manual(String dir, Timestamp a, Timestamp b) {
     return jdbc.sql("""
-        select e.at, e.note, e.amount_paise amt, ma.kind, ma.name account from money_account_entry e join money_account ma on ma.id = e.money_account_id
+        select e.at, e.note, e.amount_paise amt, e.category, ma.kind, ma.name account from money_account_entry e join money_account ma on ma.id = e.money_account_id
         where e.source_type is null and e.direction = :d and e.at >= :a and e.at < :b""").param("d", dir).param("a", a).param("b", b)
         .query((r, i) -> {
           boolean cash = "CASH".equals(r.getString("kind"));
           long amt = r.getLong("amt");
+          if ("BALANCE_CORRECTION".equals(r.getString("category"))) {
+            return new Line(r.getTimestamp("at").toInstant(), "BALANCE_CORRECTION", "", r.getString("note"), "Opening balance changed",
+                r.getString("account"), cash ? amt : 0, cash ? 0 : amt, 0);
+          }
           return new Line(r.getTimestamp("at").toInstant(), "IN".equals(dir) ? "OTHER_IN" : "OTHER_OUT", "", r.getString("note"),
               "IN".equals(dir) ? "Other money in" : "Other money out", r.getString("account"), cash ? amt : 0, cash ? 0 : amt, 0);
         }).list();
