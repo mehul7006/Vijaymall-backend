@@ -292,6 +292,15 @@ public final class Settings {
       "Changed on the Shortcut keys page. JSON: action -> key, for example {\"pos.cash\":\"F1\",\"pos.hold\":\"Ctrl+H\"}; \"\" = no key. "
           + "Only what differs from the built-in keys is saved.", "app.pos.shortcuts", "", 4000);
 
+  /** How many product tiles the till shows before anything is searched. */
+  public static final Def POS_TILE_COUNT = number("pos.tileCount", Group.COUNTER, "Product tiles on the till",
+      "How many product tiles the till shows before the cashier searches. Fixed items come first. A search still shows every match.",
+      "app.pos.tile-count", "20", 4, 500);
+  /** The products fixed at the front of the till's tiles, in order. */
+  public static final Def POS_PINNED_PRODUCTS = text("pos.pinnedProducts", Group.COUNTER, "Fixed items on the till",
+      "Set on the till with \"Set tiles\". Product ids, comma separated, in the order they show first on the till.",
+      "app.pos.pinned-products", "", 8000);
+
   // ---- WhatsApp: what is sent
   /** Master switch over every WhatsApp message; the single switches below keep their own state while it is off. */
   public static final Def WHATSAPP_ENABLED = flag("whatsapp.enabled", Group.WHATSAPP_NOTIFY, "All WhatsApp messages",
@@ -463,7 +472,7 @@ public final class Settings {
       PAYTM_WAIT_SECONDS, PAYTM_AUTO_ACCEPT, PAYTM_PAYMENT_MODE, PAYTM_TIMEOUT_CONFIG, PAYTM_SETTLEMENT_ENABLED, PAYTM_SETTLEMENT_AUTH,
       PAYTM_SETTLEMENT_TOKEN, PAYTM_SETTLEMENT_CLIENT_ID, PAYTM_SETTLEMENT_BASE_URL, PAYTM_SETTLEMENT_SYNC_DAYS,
       BANK_REQUIRE_ACCOUNT, PAYMENT_GATEWAY_ACCOUNT, ONLINE_PROVIDER, SETTLEMENT_DAYS, POS_DEFAULT_ACCOUNT_CASH, POS_DEFAULT_ACCOUNT_UPI, POS_DEFAULT_ACCOUNT_CARD, POS_TERMINAL_PROVIDER,
-      PRINT_AUTO_SLIP, BILL_CITY, BILL_TERMS, POS_SHORTCUTS, WHATSAPP_ENABLED, WHATSAPP_BILLS_ENABLED, WHATSAPP_NOTIFY_PLACED, WHATSAPP_NOTIFY_CONFIRMED, WHATSAPP_NOTIFY_PACKED,
+      PRINT_AUTO_SLIP, BILL_CITY, BILL_TERMS, POS_SHORTCUTS, POS_TILE_COUNT, POS_PINNED_PRODUCTS, WHATSAPP_ENABLED, WHATSAPP_BILLS_ENABLED, WHATSAPP_NOTIFY_PLACED, WHATSAPP_NOTIFY_CONFIRMED, WHATSAPP_NOTIFY_PACKED,
       WHATSAPP_NOTIFY_READY, WHATSAPP_NOTIFY_OUT, WHATSAPP_NOTIFY_DELIVERED, WHATSAPP_NOTIFY_CANCELLED, WHATSAPP_NOTIFY_RETURN,
       WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_ACCESS_TOKEN, WHATSAPP_TEMPLATE, WHATSAPP_BILL_LINK, WHATSAPP_ORDER_TEMPLATE, WHATSAPP_LANGUAGE,
       WHATSAPP_PUBLIC_BASE_URL, WHATSAPP_API_BASE_URL, UPDATE_REPOSITORY, UPDATE_AUTO_CHECK, UPDATE_NIGHTLY,

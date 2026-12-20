@@ -22,6 +22,8 @@ interface PosSaleJpa extends JpaRepository<PosSaleEntity, UUID> {
 
   List<PosSaleEntity> findTop50ByCustomerMobileOrderByCreatedAtDesc(String mobile);
 
+  List<PosSaleEntity> findTop50ByInvoiceNoContainingIgnoreCaseOrderByCreatedAtDesc(String part);
+
   List<PosSaleEntity> findTop200ByCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(Instant from, Instant to);
 
   @Query("select s.id, s.invoiceNo from PosSaleEntity s where s.id in :ids")

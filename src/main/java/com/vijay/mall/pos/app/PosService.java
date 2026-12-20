@@ -870,7 +870,12 @@ public class PosService implements ReferenceLookup {
 
   /** Finds bills by invoice number, customer mobile, or (default) the bills of one day, newest first. */
   public List<SaleRecord> search(String invoiceNo, String mobile, LocalDate date) {
-    if (invoiceNo != null && !invoiceNo.isBlank()) return sales.findByInvoiceNo(invoiceNo.strip()).stream().toList();
+    if (invoiceNo != null && !invoiceNo.isBlank()) {
+      // the full number finds that bill; part of it (say the last 4 digits) lists every bill whose number contains it
+      String q = invoiceNo.strip();
+      var exact = sales.findByInvoiceNo(q);
+      return exact.isPresent() ? List.of(exact.get()) : sales.invoiceContaining(q);
+    }
     if (mobile != null && !mobile.isBlank()) return sales.byMobile(mobile(mobile));
     LocalDate day = date == null ? clock.instant().atZone(InvoiceNumbers.SHOP_ZONE).toLocalDate() : date;
     return sales.between(day.atStartOfDay(InvoiceNumbers.SHOP_ZONE).toInstant(),

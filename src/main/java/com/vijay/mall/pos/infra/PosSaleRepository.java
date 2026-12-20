@@ -200,6 +200,17 @@ public class PosSaleRepository {
     return sales.findByInvoiceNo(invoiceNo).map(e -> assemble(List.of(e)).get(0));
   }
 
+  /**
+   * Up to 50 bills whose invoice number contains {@code part} (so the last few digits, such as "0001", are enough); numbers that end
+   * with it come first, then the newest.
+   */
+  public List<SaleRecord> invoiceContaining(String part) {
+    var found = new java.util.ArrayList<>(sales.findTop50ByInvoiceNoContainingIgnoreCaseOrderByCreatedAtDesc(part));
+    String p = part.toLowerCase(java.util.Locale.ROOT);
+    found.sort(java.util.Comparator.comparing((PosSaleEntity e) -> !e.invoiceNo.toLowerCase(java.util.Locale.ROOT).endsWith(p)));
+    return assemble(found);
+  }
+
   /** The 50 most recent bills of a customer mobile, newest first. */
   public List<SaleRecord> byMobile(String mobile) {
     return assemble(sales.findTop50ByCustomerMobileOrderByCreatedAtDesc(mobile));
