@@ -54,6 +54,12 @@ public class ExpenseService {
   /** True for a head salary is paid under: its name has the word "salary" in it (any case). */
   public static boolean isSalaryHead(String headName) { return headName != null && headName.toLowerCase(java.util.Locale.ROOT).contains("salary"); }
 
+  private static final java.util.regex.Pattern STAFF_PAY =
+      java.util.regex.Pattern.compile(ExpenseRepository.STAFF_PAY_WORDS, java.util.regex.Pattern.CASE_INSENSITIVE);
+
+  /** True for a head only the admin may see and use: salary, wages or payroll. */
+  public static boolean isStaffPayHead(String headName) { return headName != null && STAFF_PAY.matcher(headName).find(); }
+
   /** Expenses of a range with their total and the total per head. */
   public record Listing(Page<Expense> expenses, long totalPaise, List<HeadTotal> byHead) {}
 
@@ -75,6 +81,11 @@ public class ExpenseService {
   // ---------- heads ----------
   /** The heads A to Z; the admin sees all, a picker asks for active ones only. */
   public List<Head> heads(boolean activeOnly) { return repo.heads(activeOnly); }
+
+  /** The heads this user may use: counter staff do not see the salary ones. */
+  public List<Head> heads(boolean activeOnly, boolean admin) {
+    return admin ? heads(activeOnly) : heads(activeOnly).stream().filter(h -> !isStaffPayHead(h.name())).toList();
+  }
 
   /**
    * Adds a head.
@@ -159,6 +170,25 @@ public class ExpenseService {
     return get(id);
   }
 
+  /**
+   * Records an expense for this user; counter staff cannot pay a worker.
+   * @throws ApiException 403 when counter staff enter a salary; else as {@link #add(UUID, Input)}
+   */
+  @Transactional
+  public Expense add(UUID actor, boolean admin, Input in) {
+    if (!admin && (in.staffId() != null || (in.headId() != null && repo.head(in.headId()).filter(h -> isStaffPayHead(h.name())).isPresent()))) {
+      throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have the right to enter a staff salary. Ask the admin.");
+    }
+    return add(actor, in);
+  }
+
+  /** One expense this user may see; for counter staff a salary is answered as not found. */
+  public Expense get(UUID id, boolean admin) {
+    Expense e = get(id);
+    if (!admin && (e.staffId() != null || isStaffPayHead(e.headName()))) throw ApiException.notFound("Expense");
+    return e;
+  }
+
   /** One expense, or 404. */
   public Expense get(UUID id) { return repo.find(id).orElseThrow(() -> ApiException.notFound("Expense")); }
 
@@ -186,8 +216,13 @@ public class ExpenseService {
    * @param to end of the range (not included), or null
    */
   public Listing list(UUID headId, UUID accountId, Instant from, Instant to, boolean includeVoided, int page, int size) {
+    return list(headId, accountId, from, to, includeVoided, page, size, true);
+  }
+
+  /** The same list for this user: counter staff get no salaries, neither as rows nor inside the totals. */
+  public Listing list(UUID headId, UUID accountId, Instant from, Instant to, boolean includeVoided, int page, int size, boolean admin) {
     if (from != null && to != null && !from.isBefore(to)) throw ApiException.validation("from", "must be before to");
-    Filter f = new Filter(headId, accountId, from, to, includeVoided);
+    Filter f = new Filter(headId, accountId, from, to, includeVoided, !admin);
     return new Listing(repo.page(f, Math.max(0, page), Page.clampSize(size)), repo.total(f), repo.totalsByHead(f));
   }
 

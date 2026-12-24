@@ -51,7 +51,7 @@ class PosWalletNotificationCoverageIT extends IntegrationTestBase {
     assertThat(saved.getBody().get("gstPercent")).isEqualTo(before.get("gstPercent"));
     assertThat(saved.getBody().get("barcodes")).isEqualTo(before.get("barcodes"));
     assertThat(call(HttpMethod.PUT, "/api/v1/admin/products/" + rice + "/pos", token(CASHIER), body, null).getStatusCode())
-        .isEqualTo(HttpStatus.FORBIDDEN);
+        .as("cashiers may change inventory").isEqualTo(HttpStatus.OK);
   }
 
   @Test void adminReadsACustomersCreditAccountAndLedger_andACashierSeesABillById() {

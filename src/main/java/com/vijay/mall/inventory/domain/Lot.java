@@ -26,6 +26,12 @@ public record Lot(UUID id, UUID productId, Instant receivedAt, int qtyReceived, 
     return new Lot(id, productId, receivedAt, qtyReceived, remaining, unitCost, costKnown, mrpPaise, pricePaise, batchNo, expiryDate, source);
   }
 
+  /** The same lot with a selling price and MRP of its own where it has none. */
+  public Lot withPriceIfNone(Long price, Long mrp) {
+    if (pricePaise != null || price == null) return this;
+    return new Lot(id, productId, receivedAt, qtyReceived, qtyRemaining, unitCost, costKnown, mrpPaise == null ? mrp : mrpPaise, price, batchNo, expiryDate, source);
+  }
+
   /** Whether selling one unit from this lot or from {@code other} would be at a different price or MRP (a missing price means "the product's"). */
   public boolean priceDiffersFrom(Lot other) {
     return !Objects.equals(pricePaise, other.pricePaise) || !Objects.equals(mrpPaise, other.mrpPaise);

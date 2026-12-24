@@ -265,7 +265,7 @@ class BackendRound3IT extends FlashTestBase {
     bad.put("endsAt", Instant.now().plusSeconds(3600).toString());
     var f = fields(post("/api/v1/admin/flash-sales", adminToken(), bad));
     assertThat(f).containsKeys("name", "discountValue", "items");
-    assertThat(fields(post("/api/v1/admin/flash-sales", cashier(), Map.of("name", "", "endsAt", "x-not-a-date")))).isNotEmpty();
+    assertThat(fields(post("/api/v1/admin/flash-sales", adminToken(), Map.of("name", "", "endsAt", "x-not-a-date")))).isNotEmpty();
 
     var p = newProduct(10000, 5);
     var future = createSale(saleBody(List.of(item(p.get("id"), 3)),
@@ -274,7 +274,8 @@ class BackendRound3IT extends FlashTestBase {
     var patchBad = call(HttpMethod.PATCH, "/api/v1/admin/flash-sales/" + id, adminToken(), Map.of("name", "", "discountValue", 99, "perCustomerLimit", 5000), null);
     assertThat(fields(patchBad)).containsKeys("name", "discountValue", "perCustomerLimit");
 
-    assertThat(call(HttpMethod.DELETE, "/api/v1/admin/flash-sales/" + id, cashier(), null, null).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+    assertThat(call(HttpMethod.DELETE, "/api/v1/admin/flash-sales/" + id, cashier(), null, null).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    assertThat(delete("/api/v1/admin/flash-sales/" + id).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
     assertThat(get("/api/v1/admin/flash-sales/" + id, adminToken()).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
     assertThat(delete("/api/v1/admin/flash-sales/" + id).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
     assertThat(jdbc.queryForObject("select count(*) from audit_log where action = 'FLASH_DELETE' and entity_id = ?", Long.class, id)).isEqualTo(1L);

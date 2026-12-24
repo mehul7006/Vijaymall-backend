@@ -97,10 +97,12 @@ class PurchasingIT extends IntegrationTestBase {
   }
 
   @Test
-  void onlyTheAdminMayReceiveStockOrCount() {
-    String cashier = token("cashier@vijaysupermall.local");
-    assertThat(get("/api/v1/admin/purchases", cashier).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
-    assertThat(post("/api/v1/admin/stock-takes", cashier, Map.of("items", List.of())).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+  void staffMayReceiveStockAndCountButCustomersMayNot() {
+    String cashier = token("cashier@vijaysupermall.local"), customer = token(freshEmail());
+    assertThat(get("/api/v1/admin/purchases", cashier).getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(post("/api/v1/admin/stock-takes", cashier, Map.of("items", List.of())).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    assertThat(get("/api/v1/admin/purchases", customer).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    assertThat(post("/api/v1/admin/stock-takes", customer, Map.of("items", List.of())).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
   }
 
   @Test

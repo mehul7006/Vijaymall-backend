@@ -21,6 +21,7 @@ class CreditLedgerEntity extends BaseEntity {
   UUID saleId;
   UUID returnId;
   UUID paymentId;
+  UUID voucherId;
   String note;
   UUID actorId;
   Instant createdAt;

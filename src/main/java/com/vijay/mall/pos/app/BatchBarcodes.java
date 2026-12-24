@@ -6,9 +6,12 @@ import com.vijay.mall.pos.infra.PosCatalogRepository;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -31,7 +34,10 @@ public class BatchBarcodes {
   public static final List<Part> DEFAULT_PARTS = List.of(Part.PRODUCT, Part.VARIANT, Part.BATCH);
 
   /** What a batch code stands for. */
-  public record Hit(UUID productId, String batchNo, LocalDate expiryDate) {}
+  public record Hit(UUID productId, String batchNo, LocalDate expiryDate, UUID lotId, Long pricePaise, Long mrpPaise) {}
+
+  /** The barcode of a lot that a till can sell from, for its offline copy. */
+  public record LotCode(String code, String batchNo, long pricePaise) {}
 
   /** The batch details a code is made from; any may be null. */
   public record Source(String productCode, String variant, String batchNo, LocalDate expiry, LocalDate packedOn, long mrpPaise) {}
@@ -123,9 +129,55 @@ public class BatchBarcodes {
   /** The product and batch of a scanned batch code; letters are matched in capitals. */
   public Optional<Hit> find(String code) {
     if (code == null || code.isBlank()) return Optional.empty();
-    return jdbc.sql("select product_id, batch_no, expiry_date from batch_barcode where code = :c")
+    return jdbc.sql("select product_id, batch_no, expiry_date, lot_id, price_paise, mrp_paise from batch_barcode where code = :c")
         .param("c", code.strip().toUpperCase(Locale.ROOT))
-        .query((r, _) -> new Hit(r.getObject("product_id", UUID.class), r.getString("batch_no"), r.getObject("expiry_date", LocalDate.class)))
+        .query((r, _) -> new Hit(r.getObject("product_id", UUID.class), r.getString("batch_no"), r.getObject("expiry_date", LocalDate.class),
+            r.getObject("lot_id", UUID.class), (Long) r.getObject("price_paise"), (Long) r.getObject("mrp_paise")))
         .optional();
+  }
+
+  /**
+   * The barcode of one stock lot, the same one every time: made from the picked parts when the admin chose a barcode per batch and the
+   * lot has something to put in it, else a store number like any other made here ({@code number} gives the next free one).
+   *
+   * @param composed whether the label can carry letters (not on an EAN-13 template that must stay one)
+   * @param pricePaise the price printed on the label
+   */
+  @Transactional
+  public String codeForLot(UUID productId, UUID lotId, Source s, boolean composed, long pricePaise, java.util.function.Supplier<String> number) {
+    List<Part> parts = parts();
+    boolean letters = composed && enabled() && (parts.contains(Part.BATCH) && !clean(s.batchNo(), 14).isEmpty()
+        || parts.contains(Part.EXPIRY) && s.expiry() != null || parts.contains(Part.PACKED) && s.packedOn() != null);
+    List<String> saved = jdbc.sql("select code from batch_barcode where lot_id = :l order by created_at, code").param("l", lotId).query(String.class).list();
+    for (String c : saved) if (c.matches("\\d{13}") != letters) return c;
+    String base = letters ? compose(parts, s) : null;
+    for (int n = 1; n < 100; n++) {
+      String code = !letters ? number.get() : n == 1 ? base : base + "-" + n;
+      if (barcodes.productByBarcode(code).isPresent()) continue;
+      int added = jdbc.sql("""
+              insert into batch_barcode (code, product_id, batch_no, expiry_date, packed_on, mrp_paise, created_at, lot_id, price_paise)
+              values (:c, :p, :b, :e, :k, :m, now(), :l, :pr) on conflict (code) do nothing""")
+          .param("c", code).param("p", productId).param("b", s.batchNo()).param("e", s.expiry()).param("k", s.packedOn())
+          .param("m", s.mrpPaise()).param("l", lotId).param("pr", pricePaise).update();
+      if (added == 0) continue;
+      // offline tills download products changed since their copy
+      jdbc.sql("update product set updated_at = now() where id = :p").param("p", productId).update();
+      return code;
+    }
+    throw new IllegalStateException("no free barcode for lot " + lotId);
+  }
+
+  /** The lot barcodes of these products that may still be on a shelf (stock left, or received in the last half year). */
+  public Map<UUID, List<LotCode>> lotCodes(Collection<UUID> productIds) {
+    if (productIds.isEmpty()) return Map.of();
+    Map<UUID, List<LotCode>> out = new HashMap<>();
+    jdbc.sql("""
+        select b.product_id, b.code, b.batch_no, coalesce(l.price_paise, b.price_paise) price from batch_barcode b join stock_lot l on l.id = b.lot_id
+        where b.product_id in (:ids) and (l.qty_remaining > 0 or l.received_at > now() - interval '180 days') order by b.created_at, b.code""")
+        .param("ids", productIds).query(r -> {
+          out.computeIfAbsent(r.getObject("product_id", UUID.class), _ -> new ArrayList<>())
+              .add(new LotCode(r.getString("code"), r.getString("batch_no"), r.getLong("price")));
+        });
+    return out;
   }
 }

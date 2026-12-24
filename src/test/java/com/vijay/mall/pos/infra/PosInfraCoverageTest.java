@@ -67,16 +67,15 @@ class PosInfraCoverageTest {
   private final CreditPaymentLineJpa lines = mock(CreditPaymentLineJpa.class);
   private final CreditRepository credit = new CreditRepository(accounts, ledgerJpa, payments, lines);
 
-  @Test void creditBalanceCanNeverGoBelowZero() {
+  @Test void creditBalanceBelowZeroIsAnAdvance() {
     UUID user = UUID.randomUUID();
     CreditAccountEntity a = new CreditAccountEntity();
     a.userId = user;
     a.balancePaise = 100;
     when(accounts.lockById(user)).thenReturn(Optional.of(a));
-    assertThatThrownBy(() -> credit.append(user, "PAYMENT", -101, "R1", null, null, null, "x", null, NOW))
-        .isInstanceOf(IllegalStateException.class).hasMessageContaining("below zero");
-    assertThat(a.balancePaise).isEqualTo(100);
-    verify(ledgerJpa, never()).save(any());
+    when(ledgerJpa.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+    assertThat(credit.append(user, "RECEIVED", -101, "R1", null, null, null, "x", null, NOW).balanceAfterPaise()).isEqualTo(-1);
+    assertThat(a.balancePaise).isEqualTo(-1);
   }
 
   @Test void creditEntryWithoutNote_isStoredWithEmptyNote() {
@@ -85,7 +84,7 @@ class PosInfraCoverageTest {
     a.userId = user;
     a.balancePaise = 100;
     when(accounts.lockById(user)).thenReturn(Optional.of(a));
-    when(ledgerJpa.save(any())).thenAnswer(i -> i.getArgument(0));
+    when(ledgerJpa.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
     var entry = credit.append(user, "SALE", 50, "INV1", null, null, null, null, null, NOW);
     assertThat(entry.note()).isEmpty();
     assertThat(entry.balanceAfterPaise()).isEqualTo(150);

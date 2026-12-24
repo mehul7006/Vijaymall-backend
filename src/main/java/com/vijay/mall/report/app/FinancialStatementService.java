@@ -292,19 +292,22 @@ public class FinancialStatementService {
     }
 
     long stock = stockValue(t);
-    long customersOwe = one("""
-        select coalesce(sum(b.bal), 0) from (
-          select distinct on (user_id) balance_after_paise as bal from credit_ledger where created_at < :t order by user_id, created_at desc, id desc
-        ) b""", p);
+    String customerBalances = "from (select sum(delta_paise) as bal from credit_ledger where created_at < :t group by user_id) b";
+    long customersOwe = one("select coalesce(sum(b.bal) filter (where b.bal > 0), 0) " + customerBalances, p);
+    long customerAdvance = one("select coalesce(sum(-b.bal) filter (where b.bal < 0), 0) " + customerBalances, p);
     long supplierNet = 0, supplierPay = 0, supplierAdv = 0;
     for (long due : jdbc.sql("""
             select s.id,
               coalesce((select sum(pu.total_cost_paise) from purchase pu where pu.supplier_id = s.id and pu.received_date < cast(:td as date)), 0)
               - coalesce((select sum(pp.amount_paise) from purchase_payment pp join purchase pu on pu.id = pp.purchase_id
-                          where pu.supplier_id = s.id and pp.paid_at < :t), 0)
+                          where pu.supplier_id = s.id and pp.paid_at < :t and pp.mode not in ('CREDIT_NOTE', 'ADVANCE')), 0)
               - coalesce((select sum(pr.total_paise) from purchase_return pr join purchase pu on pu.id = pr.purchase_id
                           where pu.supplier_id = s.id and pr.created_at < :t), 0)
-              + coalesce((select sum(sr.amount_paise) from supplier_refund sr where sr.supplier_id = s.id and sr.received_at < :t), 0) as due
+              + coalesce((select sum(sr.amount_paise) from supplier_refund sr where sr.supplier_id = s.id and sr.received_at < :t), 0)
+              + coalesce((select sum(case when v.direction = 'IN' then v.amount_paise else -v.amount_paise end) from party_voucher v
+                          where v.supplier_id = s.id and v.at < :t), 0)
+              + coalesce((select sum(e.delta_paise) from supplier_account_entry e
+                          where e.supplier_id = s.id and e.kind in ('OPENING', 'ADJUST') and e.created_at < :t), 0) as due
             from supplier s""").param("t", ts(t)).param("td", on.plusDays(1).toString()).query((r, i) -> r.getLong("due")).list()) {
       if (due > 0) supplierPay += due;
       else supplierAdv += -due;
@@ -367,7 +370,8 @@ public class FinancialStatementService {
     liab.add(FinLine.item("Sundry creditors: suppliers to be paid", supplierPay));
     if (gstNet > 0) liab.add(FinLine.item("GST collected, still to be paid to the government", gstNet));
     if (advance > 0) liab.add(FinLine.item("Paid online, not delivered yet (advance from customers)", advance));
-    long totalLiab = supplierPay + Math.max(gstNet, 0) + advance;
+    if (customerAdvance > 0) liab.add(FinLine.item("Advance received from customers", customerAdvance));
+    long totalLiab = supplierPay + Math.max(gstNet, 0) + advance + customerAdvance;
     liab.add(FinLine.sub("Total liabilities", totalLiab));
     s.add(new FinSection("Liabilities (what the shop owes)", liab));
 

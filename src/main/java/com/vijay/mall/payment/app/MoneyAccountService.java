@@ -255,7 +255,8 @@ public class MoneyAccountService {
   /**
    * The account a payment to, or a receipt from, a supplier goes through. CASH goes through a cash account (the requested one, else the first
    * active cash account); a debit-note payment through none; every other mode (UPI, CARD, BANK, CHEQUE, NEFT, RTGS, IMPS) through an active BANK account:
-   * the requested one, else the only active bank account. With several bank accounts the caller must say which; with none the payment stays unassigned
+   * the requested one, else the only active bank account. With several bank accounts the caller must say which ({@code bank.requireAccount}; when
+   * that is off the priority bank account is used); with none the payment stays unassigned
    * (null), as before bank accounts existed.
    *
    * @param field the request field named in an error, such as {@code moneyAccountId}
@@ -279,7 +280,7 @@ public class MoneyAccountService {
     if (options.size() > 1 && settings.getBool(Settings.BANK_REQUIRE_ACCOUNT)) {
       throw ApiException.validation(field, "choose the bank account: more than one is active");
     }
-    return null;
+    return cash ? null : priorityBank().orElse(null);
   }
 
   /** A hand-entered movement by id (used to answer a repeated request). */
@@ -332,8 +333,8 @@ public class MoneyAccountService {
    * @throws ApiException 400 on {@code field} when the account does not exist, is switched off, or does not fit the mode
    */
   public UUID counterAccount(String mode, UUID requested, String field, boolean keepInactive) {
-    if ("CREDIT".equals(mode)) {
-      if (requested != null) throw ApiException.validation(field, "credit has no money account");
+    if ("CREDIT".equals(mode) || "ADVANCE".equals(mode)) {
+      if (requested != null) throw ApiException.validation(field, mode.toLowerCase(java.util.Locale.ROOT) + " has no money account");
       return null;
     }
     if (requested != null) {
@@ -345,6 +346,37 @@ public class MoneyAccountService {
     Optional<UUID> configured = parse(settings.get(defaultSetting(mode))).flatMap(repo::find).filter(Account::active).map(Account::id);
     if (configured.isPresent()) return configured.get();
     return "CASH".equals(mode) ? repo.firstActive("CASH", null).map(Account::id).orElse(null) : null;
+  }
+
+  /** The bank account for money no account was chosen for: the shop's priority one, else the first active bank account; empty without any. */
+  public Optional<UUID> priorityBank() {
+    Optional<UUID> chosen = parse(settings.get(Settings.BANK_PRIORITY_ACCOUNT)).flatMap(repo::find).filter(a -> a.active() && "BANK".equals(a.kind())).map(Account::id);
+    return chosen.isPresent() ? chosen : repo.firstActive("BANK", null).map(Account::id);
+  }
+
+  /** The account money is received in: as {@link #counterAccount}, and UPI or card money that is left without one goes to the {@link #priorityBank}. */
+  public UUID receiptAccount(String mode, UUID requested, String field, boolean keepInactive) {
+    UUID account = counterAccount(mode, requested, field, keepInactive);
+    return account != null || !("UPI".equals(mode) || "CARD".equals(mode)) ? account : priorityBank().orElse(null);
+  }
+
+  /** Bank money recorded without an account: how many entries, and the money in and out. */
+  public MoneyAccountRepository.Untagged untagged() { return repo.untagged(); }
+
+  /**
+   * Gives every past UPI, card and bank entry that has no account to one active bank account, so it shows in that bank's statement.
+   * Counter payments already inside a settlement are left alone (their money reaches the bank with the payout).
+   *
+   * @return what was moved
+   */
+  @Transactional
+  public MoneyAccountRepository.Untagged assignUntagged(UUID actor, UUID bankId) {
+    Account bank = get(bankId);
+    if (!bank.active() || !"BANK".equals(bank.kind())) throw ApiException.validation("id", "choose an active bank account");
+    MoneyAccountRepository.Untagged before = repo.untagged();
+    int moved = repo.assignUntagged(bankId);
+    audit.log(actor, "ASSIGN_UNTAGGED", "money_account", bankId, moved + " entries, in " + before.inPaise() + ", out " + before.outPaise());
+    return before;
   }
 
   /** A machine that gets the amount from the till (not a manual one) also shows a UPI QR, so a UPI line may go to its account. */
@@ -384,7 +416,7 @@ public class MoneyAccountService {
 
   /** The account a refund of a counter bill's line of this mode follows: the account of a bill line of the same mode, else the mode's default. */
   public UUID refundAccount(String mode, List<UUID> billAccountsOfMode) {
-    return billAccountsOfMode.stream().filter(Objects::nonNull).findFirst().orElseGet(() -> counterAccount(mode, null, "refunds", true));
+    return billAccountsOfMode.stream().filter(Objects::nonNull).findFirst().orElseGet(() -> receiptAccount(mode, null, "refunds", true));
   }
 
   private static Optional<UUID> parse(String text) {

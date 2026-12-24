@@ -136,4 +136,48 @@ class DayBookIT extends IntegrationTestBase {
     assertThat(new String(xlsx.getBody(), 0, 2)).isEqualTo("PK");
     assertThat(get(R, cashier).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
   }
+
+  /** A counter return paid back in cash, by UPI and by card: each shows in the day book, the all-bank statement and its account's statement. */
+  @Test
+  void counterRefundsAreInTheDayBookAndInTheStatements() {
+    String admin = adminToken(), cashier = token("cashier@vijaysupermall.local");
+    String category = jdbc.queryForObject("select id::text from category limit 1", String.class);
+    String p = (String) post("/api/v1/admin/products", admin, Map.of("categoryId", category, "nameEn", uniq("Refund Item"), "nameGu", "વસ્તુ",
+        "mrpPaise", 5000, "pricePaise", 5000, "unit", "pack", "packSize", "1", "qtyOnHand", 20)).getBody().get("id");
+    String bank = (String) post("/api/v1/admin/money-accounts", admin, Map.of("name", uniq("Refund Bank"), "kind", "BANK")).getBody().get("id");
+    String qr = (String) post("/api/v1/admin/money-accounts", admin, Map.of("name", uniq("Refund QR"), "kind", "UPI", "settlesToAccountId", bank)).getBody().get("id");
+    assertThat(post("/api/v1/admin/money-accounts/" + qr + "/direct-to-bank", admin, Map.of("on", true)).getStatusCode()).isEqualTo(HttpStatus.OK);
+    // the card line below names no account: it belongs to the priority bank account
+    call(HttpMethod.PUT, "/api/v1/admin/config", admin, Map.of("changes", List.of(Map.of("key", "bank.priorityAccountId", "value", bank))), null);
+    String drawer = jdbc.queryForObject("select id::text from money_account where kind = 'CASH' order by created_at, id limit 1", String.class);
+    long drawerOut = n(get("/api/v1/admin/money-accounts/" + drawer + "/statement", admin).getBody().get("debitPaise"));
+    Map before = book();
+    long bankOut = n(get(R + "/bank-statement?from=" + today + "&to=" + today, admin).getBody().get("debitPaise"));
+
+    for (String mode : List.of("CASH", "UPI", "CARD")) {
+      Map<String, Object> line = new HashMap<>(pay(mode, 10_000));
+      if ("UPI".equals(mode)) line.put("moneyAccountId", qr);
+      if (!"CASH".equals(mode)) line.put("reference", "REF" + UUID.randomUUID().toString().substring(0, 8));
+      var s = call(HttpMethod.POST, "/api/v1/pos/sales", cashier, Map.of("cart", Map.of("items", List.of(Map.of("productId", p, "qty", 2))), "payments",
+          List.of(line)), UUID.randomUUID().toString());
+      assertThat(s.getStatusCode()).as(String.valueOf(s.getBody())).isEqualTo(HttpStatus.CREATED);
+      Object item = ((List<Map>) s.getBody().get("items")).getFirst().get("id");
+      var ret = call(HttpMethod.POST, "/api/v1/pos/sales/" + s.getBody().get("id") + "/returns", admin, Map.of("items",
+          List.of(Map.of("saleItemId", item, "qty", 1)), "reason", "changed mind", "refundMode", mode), UUID.randomUUID().toString());
+      assertThat(ret.getStatusCode()).as(String.valueOf(ret.getBody())).isEqualTo(HttpStatus.CREATED);
+      Map shown = lineWith(book(), "payments", "ref", (String) ret.getBody().get("creditNoteNo"));
+      assertThat(shown).containsEntry("cashPaise", "CASH".equals(mode) ? 5_000 : 0).containsEntry("bankPaise", "CASH".equals(mode) ? 0 : 5_000);
+    }
+    Map after = book();
+    assertThat(total(after, "paidCashPaise") - total(before, "paidCashPaise")).isEqualTo(5_000);
+    assertThat(total(after, "paidBankPaise") - total(before, "paidBankPaise")).isEqualTo(10_000);
+    assertThat(n(get(R + "/bank-statement?from=" + today + "&to=" + today, admin).getBody().get("debitPaise")) - bankOut).isEqualTo(10_000);
+    Map bankBook = get("/api/v1/admin/money-accounts/" + bank + "/statement", admin).getBody();
+    assertThat(n(bankBook.get("debitPaise"))).as("UPI and card refunds leave the bank").isEqualTo(10_000);
+    assertThat(n(bankBook.get("creditPaise"))).as("UPI and card sales reach the bank").isEqualTo(20_000);
+    call(HttpMethod.PUT, "/api/v1/admin/config", admin, Map.of("changes", List.of(Map.of("key", "bank.priorityAccountId", "value", ""))), null);
+    assertThat(n(get("/api/v1/admin/money-accounts/" + drawer + "/statement", admin).getBody().get("debitPaise")) - drawerOut).isEqualTo(5_000);
+    post("/api/v1/admin/money-accounts/" + qr + "/deactivate", admin, Map.of());
+    post("/api/v1/admin/money-accounts/" + bank + "/deactivate", admin, Map.of());
+  }
 }

@@ -164,6 +164,17 @@ public class LotRepository {
         .param("batch", l.batchNo()).param("exp", l.expiryDate()).param("src", l.source()).param("now", ts(now)).update();
   }
 
+  /** One lot, with or without stock left, not locked. */
+  public Optional<Lot> findLot(UUID lotId) {
+    return jdbc.sql("select * from stock_lot where id = :id").param("id", lotId).query((r, _) -> lot(r)).optional();
+  }
+
+  /** Gives the lots with stock that have no selling price of their own this price (and MRP), so a later change of the product's price leaves them as they are. */
+  public void keepPrice(UUID productId, long pricePaise, long mrpPaise) {
+    jdbc.sql("update stock_lot set price_paise = :pr, mrp_paise = coalesce(mrp_paise, :mrp) where product_id = :p and qty_remaining > 0 and price_paise is null")
+        .param("pr", pricePaise).param("mrp", mrpPaise).param("p", productId).update();
+  }
+
   /** One lot, locked until the transaction ends. */
   public Optional<Lot> lockLot(UUID lotId) {
     return jdbc.sql("select * from stock_lot where id = :id for update").param("id", lotId).query((r, _) -> lot(r)).optional();
@@ -210,6 +221,8 @@ public class LotRepository {
   public void setLotPrice(UUID lotId, Long pricePaise, Long mrpPaise) {
     jdbc.sql("update stock_lot set price_paise = :pr, mrp_paise = :mrp where id = :id")
         .param("pr", pricePaise).param("mrp", mrpPaise).param("id", lotId).update();
+    // offline tills download products changed since their copy: the lot's barcode carries this price
+    jdbc.sql("update product set updated_at = now() where id = (select product_id from stock_lot where id = :id)").param("id", lotId).update();
   }
 
   /** The price and MRP now on the product. {price, mrp}. */

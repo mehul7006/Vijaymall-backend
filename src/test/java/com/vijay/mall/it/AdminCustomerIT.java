@@ -81,11 +81,12 @@ class AdminCustomerIT extends IntegrationTestBase {
   }
 
   @Test
-  void onlyTheAdminMayManageCustomersAndTheLowStockListIsAdminOnlyToo() {
+  void onlyTheAdminMayManageCustomersAndTheLowStockListIsForStaff() {
     String cashier = token("cashier@vijaysupermall.local");
     assertThat(get("/api/v1/admin/customers", cashier).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     assertThat(get("/api/v1/admin/customers", token(freshEmail())).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
-    assertThat(get("/api/v1/admin/stock/low", cashier).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    assertThat(get("/api/v1/admin/stock/low", cashier).getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(get("/api/v1/admin/stock/low", token(freshEmail())).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
   }
 
   @Test

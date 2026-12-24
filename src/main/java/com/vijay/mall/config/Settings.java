@@ -148,6 +148,10 @@ public final class Settings {
   public static final Def PAYMENT_GATEWAY_ACCOUNT = text("payment.gatewayAccountId", Group.PAYMENT, "Account for online payments",
       "Id of the money account online payments are received in. Blank = the active gateway account named after the provider (for example razorpay).",
       "app.payment.gateway-account-id", "", 40);
+  /** The bank account that gets money taken without an account being chosen (blank = the oldest active bank account). */
+  public static final Def BANK_PRIORITY_ACCOUNT = text("bank.priorityAccountId", Group.PAYMENT, "Priority bank account",
+      "UPI and card money taken without choosing an account is received in this bank account and shows in its statement. Blank = the bank account added first.",
+      "app.bank.priority-account-id", "", 40);
   /** Whether a bank payment must name its bank account when the shop has more than one. */
   public static final Def BANK_REQUIRE_ACCOUNT = flag("bank.requireAccount", Group.PAYMENT, "Choose the bank account on every bank payment",
       "On: a cheque, NEFT, RTGS, IMPS, UPI or card payment to a supplier must say which bank account it is paid from when the shop has more than one, so the right bank ledger is debited. Off: an unchosen payment is left unassigned.", "app.bank.require-account", "true");
@@ -266,10 +270,10 @@ public final class Settings {
       "Id of the money account cash goes to when the till does not say. Blank = the cash drawer.", "app.pos.default-account.cash", "", 40);
   /** Money account used when a UPI line names none. */
   public static final Def POS_DEFAULT_ACCOUNT_UPI = text("pos.defaultAccount.UPI", Group.COUNTER, "Default account for UPI",
-      "Id of the money account counter UPI goes to when the till does not say. Blank = not assigned.", "app.pos.default-account.upi", "", 40);
+      "Id of the money account counter UPI goes to when the till does not say. Blank = the priority bank account.", "app.pos.default-account.upi", "", 40);
   /** Money account used when a card line names none. */
   public static final Def POS_DEFAULT_ACCOUNT_CARD = text("pos.defaultAccount.CARD", Group.COUNTER, "Default account for cards",
-      "Id of the money account card payments go to when the till does not say. Blank = not assigned.", "app.pos.default-account.card", "", 40);
+      "Id of the money account card payments go to when the till does not say. Blank = the priority bank account.", "app.pos.default-account.card", "", 40);
   /** Which card terminal adapter the till uses. */
   public static final Def POS_TERMINAL_PROVIDER = text("pos.terminalProvider", Group.COUNTER, "Card terminal adapter",
       "manual = the cashier completes the payment on the machine and types the approval code. A brand adapter name is added here when it is built.",
@@ -409,6 +413,17 @@ public final class Settings {
   public static final Def PURCHASE_EXPIRY_REQUIRED = flag("purchase.expiryRequired", Group.INVENTORY, "Expiry date compulsory on purchases",
       "When on, a purchase cannot be saved until every item has its expiry date. Off by default.", "app.purchase.expiry-required", "false");
 
+  /** Whether every purchase line must have a selling price, which then becomes the product's price. */
+  public static final Def PURCHASE_PRICE_REQUIRED = flag("purchase.sellingPriceRequired", Group.INVENTORY, "Selling price compulsory on purchases",
+      "When on, a purchase cannot be saved until every item has its selling price, and that price is saved to the item in Inventory. On by default.",
+      "app.purchase.selling-price-required", "true");
+
+  /** Whether a supplier must have a mobile number and a GST number (or the unregistered tick). */
+  public static final Def SUPPLIER_DETAILS_REQUIRED = flag("supplier.detailsRequired", Group.INVENTORY, "Supplier mobile and GST number compulsory",
+      "When on, a supplier needs a mobile number and a GST number (or the Unregistered supplier tick), and no two suppliers may share either. Old "
+          + "suppliers without them are asked for at the next edit or purchase. On by default.",
+      "app.supplier.details-required", "true");
+
   /** Whether lots past their expiry date are written off by the daily job. */
   public static final Def INVENTORY_AUTO_WRITE_OFF = flag("inventory.autoWriteOffExpired", Group.INVENTORY, "Write off expired lots automatically",
       "When on, the daily job at 03:15 takes lots past their expiry date out of stock (history reason EXPIRY_WRITE_OFF). Off by default: staff decide.",
@@ -433,7 +448,7 @@ public final class Settings {
       "On the 1st of every month at 7 AM the server e-mails last month's GST computation to the CA's address.", "gstReport.autoSend", "false");
   /** Which barcode labels carry: the product's own or one per batch. */
   public static final Def BARCODE_LABEL_CODE = choice("barcode.labelCode", Group.BARCODE, "Barcode on labels",
-      "PRODUCT: the product's own barcode (the same on every batch). BATCH: a code made per batch from the parts below, printed as "
+      "PRODUCT: a 13 digit number (each purchase price has its own). BATCH: a code made per batch from the parts below, printed as "
           + "Code 128. A scan checks the batch codes first, then the product's own barcodes, so older labels keep working.",
       "barcode.labelCode", "PRODUCT", "PRODUCT", "BATCH");
   /** The parts of a batch code. */
@@ -471,7 +486,7 @@ public final class Settings {
       PAYTM_ENABLED, PAYTM_ENVIRONMENT, PAYTM_BASE_URL, PAYTM_MID, PAYTM_MERCHANT_KEY, PAYTM_CHANNEL_ID, PAYTM_POLL_SECONDS,
       PAYTM_WAIT_SECONDS, PAYTM_AUTO_ACCEPT, PAYTM_PAYMENT_MODE, PAYTM_TIMEOUT_CONFIG, PAYTM_SETTLEMENT_ENABLED, PAYTM_SETTLEMENT_AUTH,
       PAYTM_SETTLEMENT_TOKEN, PAYTM_SETTLEMENT_CLIENT_ID, PAYTM_SETTLEMENT_BASE_URL, PAYTM_SETTLEMENT_SYNC_DAYS,
-      BANK_REQUIRE_ACCOUNT, PAYMENT_GATEWAY_ACCOUNT, ONLINE_PROVIDER, SETTLEMENT_DAYS, POS_DEFAULT_ACCOUNT_CASH, POS_DEFAULT_ACCOUNT_UPI, POS_DEFAULT_ACCOUNT_CARD, POS_TERMINAL_PROVIDER,
+      BANK_REQUIRE_ACCOUNT, BANK_PRIORITY_ACCOUNT, PAYMENT_GATEWAY_ACCOUNT, ONLINE_PROVIDER, SETTLEMENT_DAYS, POS_DEFAULT_ACCOUNT_CASH, POS_DEFAULT_ACCOUNT_UPI, POS_DEFAULT_ACCOUNT_CARD, POS_TERMINAL_PROVIDER,
       PRINT_AUTO_SLIP, BILL_CITY, BILL_TERMS, POS_SHORTCUTS, POS_TILE_COUNT, POS_PINNED_PRODUCTS, WHATSAPP_ENABLED, WHATSAPP_BILLS_ENABLED, WHATSAPP_NOTIFY_PLACED, WHATSAPP_NOTIFY_CONFIRMED, WHATSAPP_NOTIFY_PACKED,
       WHATSAPP_NOTIFY_READY, WHATSAPP_NOTIFY_OUT, WHATSAPP_NOTIFY_DELIVERED, WHATSAPP_NOTIFY_CANCELLED, WHATSAPP_NOTIFY_RETURN,
       WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_ACCESS_TOKEN, WHATSAPP_TEMPLATE, WHATSAPP_BILL_LINK, WHATSAPP_ORDER_TEMPLATE, WHATSAPP_LANGUAGE,
@@ -479,7 +494,7 @@ public final class Settings {
       FCM_SERVICE_ACCOUNT, SMS_CHANNEL, SMS_HTTP_URL, SMS_HTTP_METHOD, SMS_HTTP_HEADERS, SMS_HTTP_BODY, SMS_SENDER_ID, SMS_DLT_TEMPLATE_ID,
       SMS_MESSAGE, OTP_CHANNEL, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, OTP_FROM, LOG_LEVEL_APP, LOG_LEVEL_ROOT, LOG_LEVEL_SQL,
       LOG_RETENTION_DAYS, DELIVERY_FEE, DELIVERY_FREE_ABOVE, POS_CASHIER_RETURN_DAYS, POS_CASHIER_DISCOUNT_PERCENT, POS_REQUIRE_OPEN_SHIFT,
-      GST_ROUND_OFF, PURCHASE_GST_MODE, INVENTORY_LOT_CROSS_POLICY, INVENTORY_COSTING_METHOD, INVENTORY_EXPIRY_ALERT_DAYS, INVENTORY_AUTO_WRITE_OFF, PURCHASE_EXPIRY_REQUIRED,
+      GST_ROUND_OFF, PURCHASE_GST_MODE, INVENTORY_LOT_CROSS_POLICY, INVENTORY_COSTING_METHOD, INVENTORY_EXPIRY_ALERT_DAYS, INVENTORY_AUTO_WRITE_OFF, PURCHASE_EXPIRY_REQUIRED, PURCHASE_PRICE_REQUIRED, SUPPLIER_DETAILS_REQUIRED,
       CLIENT_IP_HEADER, CACHE_ENABLED, COUPON_ALLOW_ON_FLASH, RETURNS_COUPON_POLICY,
       BARCODE_STORE_PREFIX, BARCODE_VARIABLE_MEASURE_ENABLED, BARCODE_VARIABLE_MEASURE_PREFIX, GST_REPORT_CA_EMAIL, GST_REPORT_AUTO_SEND, BARCODE_LABEL_CODE, BARCODE_LABEL_CODE_PARTS, LABEL_DPI);
 

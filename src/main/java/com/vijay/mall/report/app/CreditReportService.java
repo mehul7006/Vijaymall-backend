@@ -85,7 +85,7 @@ public class CreditReportService {
     Instant t = r.to().plusDays(1).atStartOfDay(ReportSummaryService.SHOP).toInstant();
 
     Object[] owed = (Object[]) em.createNativeQuery(
-        "SELECT COALESCE(SUM(balance_paise), 0), COUNT(*) FILTER (WHERE balance_paise > 0) FROM credit_account").getSingleResult();
+        "SELECT COALESCE(SUM(GREATEST(balance_paise, 0)), 0), COUNT(*) FILTER (WHERE balance_paise > 0) FROM credit_account").getSingleResult();
 
     long given = 0, returned = 0, recovered = 0, writtenOff = 0, added = 0;
     for (Object[] row : rows("SELECT kind, COALESCE(SUM(CASE WHEN delta_paise > 0 THEN delta_paise ELSE 0 END), 0), "
@@ -96,15 +96,19 @@ public class CreditReportService {
       switch ((String) row[0]) {
         case "SALE" -> given = up;
         case "RETURN" -> returned = down;
-        case "PAYMENT" -> recovered = down;
-        default -> { writtenOff = down; added = up; }
+        case "PAYMENT", "RECEIVED" -> recovered += down;
+        case "REVERSAL" -> recovered -= up; // a cancelled receipt
+        case "ADJUST" -> { writtenOff = down; added = up; }
+        default -> { }
       }
     }
 
     Map<String, Long> byMode = new LinkedHashMap<>();
     MODES.forEach(m -> byMode.put(m, 0L));
-    for (Object[] row : rows("SELECT l.mode, COALESCE(SUM(l.amount_paise), 0) FROM credit_payment_line l "
-        + "JOIN credit_payment p ON p.id = l.payment_id WHERE p.created_at >= :f AND p.created_at < :t GROUP BY l.mode", f, t)) {
+    for (Object[] row : rows("SELECT m.mode, COALESCE(SUM(m.amt), 0) FROM (SELECT l.mode, l.amount_paise amt FROM credit_payment_line l "
+        + "JOIN credit_payment p ON p.id = l.payment_id WHERE p.created_at >= :f AND p.created_at < :t "
+        + "UNION ALL SELECT v.mode, v.amount_paise FROM party_voucher v WHERE v.party_type = 'CUSTOMER' AND v.direction = 'IN' AND v.reversal_of IS NULL "
+        + "AND v.cancelled_at IS NULL AND v.created_at >= :f AND v.created_at < :t) m GROUP BY m.mode", f, t)) {
       byMode.put((String) row[0], num(row[1]));
     }
 
@@ -115,7 +119,7 @@ public class CreditReportService {
     Map<LocalDate, long[]> perDay = new LinkedHashMap<>();
     for (Object[] row : rows("SELECT (created_at AT TIME ZONE " + SHOP_ZONE_SQL + ")::date, "
         + "COALESCE(SUM(CASE WHEN kind = 'SALE' THEN delta_paise ELSE 0 END), 0), "
-        + "COALESCE(SUM(CASE WHEN kind = 'PAYMENT' THEN -delta_paise ELSE 0 END), 0) FROM credit_ledger "
+        + "COALESCE(SUM(CASE WHEN kind IN ('PAYMENT', 'RECEIVED') THEN -delta_paise ELSE 0 END), 0) FROM credit_ledger "
         + "WHERE created_at >= :f AND created_at < :t GROUP BY 1", f, t)) {
       perDay.put(ReportSummaryService.toDate(row[0]), new long[] {num(row[1]), num(row[2])});
     }
@@ -151,14 +155,14 @@ public class CreditReportService {
     }
     var query = em.createNativeQuery("SELECT a.user_id, u.name, u.mobile, a.balance_paise, a.limit_paise, u.status = 'BLOCKED', "
         + "(SELECT MAX(l.created_at) FROM credit_ledger l WHERE l.user_id = a.user_id AND l.kind = 'SALE'), "
-        + "(SELECT MAX(l.created_at) FROM credit_ledger l WHERE l.user_id = a.user_id AND l.kind = 'PAYMENT') "
+        + "(SELECT MAX(l.created_at) FROM credit_ledger l WHERE l.user_id = a.user_id AND l.kind IN ('PAYMENT', 'RECEIVED')) "
         + "FROM " + from + " ORDER BY a.balance_paise DESC, u.name, a.user_id LIMIT :n OFFSET :o");
     params.forEach(query::setParameter);
     List<Object[]> found = query.setParameter("n", n + 1).setParameter("o", p * n).getResultList();
     List<Debtor> items = found.stream().map(row -> {
       long balance = num(row[3]);
       long limit = num(row[4]);
-      return new Debtor(toUuid(row[0]), (String) row[1], (String) row[2], balance, limit, Math.max(0, limit - balance),
+      return new Debtor(toUuid(row[0]), (String) row[1], (String) row[2], balance, limit, Math.max(0, limit - Math.max(0, balance)),
           Boolean.TRUE.equals(row[5]), toInstant(row[6]), toInstant(row[7]));
     }).toList();
     return BoundedCount.assemble(items, p, n, () -> BoundedCount.count(em, from.toString(), params));

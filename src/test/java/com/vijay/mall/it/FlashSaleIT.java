@@ -113,11 +113,13 @@ class FlashSaleIT extends FlashTestBase {
     assertThat(get(ADMIN_API, token(freshEmail())).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     assertThat(get(ADMIN_API + "/report", token(freshEmail())).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
 
-    var res = post(ADMIN_API, cashier(), body);
+    // flash sales are not one of the counter staff's jobs
+    assertThat(post(ADMIN_API, cashier(), body).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    var res = post(ADMIN_API, admin(), body);
     assertThat(res.getStatusCode()).isEqualTo(HttpStatus.CREATED);
     Object id = res.getBody().get("id");
-    assertThat(get(ADMIN_API + "/" + id, cashier()).getStatusCode()).isEqualTo(HttpStatus.OK);
-    assertThat(post(ADMIN_API + "/" + id + "/cancel", cashier(), null).getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(get(ADMIN_API + "/" + id, admin()).getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(post(ADMIN_API + "/" + id + "/cancel", admin(), null).getStatusCode()).isEqualTo(HttpStatus.OK);
     // the cashier still cannot reach the rest of /admin
     assertThat(get("/api/v1/admin/dashboard", cashier()).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     // public endpoints need no sign-in
@@ -678,7 +680,7 @@ class FlashSaleIT extends FlashTestBase {
     var bill = posSale(p1, 3, 24000, null); // counter: 3 x 8000
     assertThat(bill.getStatusCode()).as(String.valueOf(bill.getBody())).isEqualTo(HttpStatus.CREATED);
 
-    Map r = get(ADMIN_API + "/" + id + "/report", cashier()).getBody();
+    Map r = get(ADMIN_API + "/" + id + "/report", admin()).getBody();
     assertThat(r.get("unitsSold")).isEqualTo(2 + 1 + 3);
     assertThat(r.get("orders")).isEqualTo(2);
     assertThat(r.get("bills")).isEqualTo(1);

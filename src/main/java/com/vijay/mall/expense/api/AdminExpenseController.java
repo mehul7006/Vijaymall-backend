@@ -3,6 +3,7 @@ package com.vijay.mall.expense.api;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.vijay.mall.common.idem.AdminOps;
 import com.vijay.mall.common.security.CurrentUser;
+import com.vijay.mall.common.security.StaffRight;
 import com.vijay.mall.expense.app.ExpenseService;
 import com.vijay.mall.expense.infra.ExpenseRepository.Expense;
 import com.vijay.mall.expense.infra.ExpenseRepository.Head;
@@ -25,7 +26,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Admin only (everything under /admin): other expenses of the shop and the heads they are filed under. */
+/** Other expenses of the shop and the heads they are filed under. Counter staff may see and add expenses, but staff salaries only with the right for them. */
 @RestController
 @RequestMapping("/api/v1/admin")
 public class AdminExpenseController {
@@ -55,7 +56,7 @@ public class AdminExpenseController {
 
   /** The expense heads A to Z. {@code activeOnly=true} is for the picker on the add-expense form. */
   @GetMapping("/expense-heads")
-  public List<Head> heads(@RequestParam(defaultValue = "false") boolean activeOnly) { return expenses.heads(activeOnly); }
+  public List<Head> heads(@RequestParam(defaultValue = "false") boolean activeOnly) { return expenses.heads(activeOnly, CurrentUser.can(StaffRight.SALARY)); }
 
   /** Adds a head (for example "Packing material"). */
   @PostMapping("/expense-heads")
@@ -78,12 +79,12 @@ public class AdminExpenseController {
                                      @RequestParam(defaultValue = "20") int size) {
     Instant f = from == null ? null : from.atStartOfDay(InvoiceNumbers.SHOP_ZONE).toInstant();
     Instant t = to == null ? null : to.plusDays(1).atStartOfDay(InvoiceNumbers.SHOP_ZONE).toInstant();
-    return expenses.list(headId, moneyAccountId, f, t, includeCancelled, page, size);
+    return expenses.list(headId, moneyAccountId, f, t, includeCancelled, page, size, CurrentUser.can(StaffRight.SALARY));
   }
 
   /** One expense. */
   @GetMapping("/expenses/{id}")
-  public Expense get(@PathVariable UUID id) { return expenses.get(id); }
+  public Expense get(@PathVariable UUID id) { return expenses.get(id, CurrentUser.can(StaffRight.SALARY)); }
 
   /**
    * Records an expense. The amount leaves the chosen money account straight away, so that account's balance and book change.
@@ -93,12 +94,16 @@ public class AdminExpenseController {
   @ResponseStatus(HttpStatus.CREATED)
   public Expense add(@RequestHeader(value = "Idempotency-Key", required = false) String key, @RequestBody ExpenseBody b) {
     UUID actor = CurrentUser.id();
+    boolean admin = CurrentUser.can(StaffRight.SALARY);
     return AdminOps.run(ops, key, "expense", actor, AdminOps.fingerprint(b),
-        () -> expenses.add(actor, new ExpenseService.Input(b.headId(), b.amountPaise(), b.moneyAccountId(), b.paidAt(), b.paidTo(), b.reference(), b.note(), b.staffId())),
-        e -> e.id().toString(), id -> expenses.get(UUID.fromString(id)));
+        () -> expenses.add(actor, admin, new ExpenseService.Input(b.headId(), b.amountPaise(), b.moneyAccountId(), b.paidAt(), b.paidTo(), b.reference(), b.note(), b.staffId())),
+        e -> e.id().toString(), id -> expenses.get(UUID.fromString(id), admin));
   }
 
   /** Cancels an expense (a reason is required) and puts the money back into its account. Cancelling again changes nothing. */
   @PostMapping("/expenses/{id}/cancel")
-  public Expense cancel(@PathVariable UUID id, @RequestBody CancelBody b) { return expenses.cancel(CurrentUser.id(), id, b.reason()); }
+  public Expense cancel(@PathVariable UUID id, @RequestBody CancelBody b) {
+    expenses.get(id, CurrentUser.can(StaffRight.SALARY)); // 404 for a salary the caller may not see
+    return expenses.cancel(CurrentUser.id(), id, b.reason());
+  }
 }

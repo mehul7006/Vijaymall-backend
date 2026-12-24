@@ -117,6 +117,12 @@ public class PosCatalogService {
     Optional<BatchBarcodes.Hit> hit = batchCodes.find(code);
     if (hit.isEmpty() || !hit.get().productId().equals(productId)) return null;
     String batchNo = hit.get().batchNo() == null ? "" : hit.get().batchNo().strip();
+    if (hit.get().lotId() != null) { // the barcode of one lot: always the price on its label, also when the count says it is sold out
+      return inventory.lot(hit.get().lotId()).filter(l -> l.productId().equals(productId)).map(l -> l.withPriceIfNone(hit.get().pricePaise(), hit.get().mrpPaise()))
+          .map(l -> new PosViews.PosBatchScan(code.strip().toUpperCase(Locale.ROOT), l.batchNo(), l.expiryDate(),
+              l.pricePaise() == null ? product.pricePaise() : l.pricePaise(), l.mrpPaise() == null ? product.mrpPaise() : l.mrpPaise(), l.qtyRemaining()))
+          .orElse(null);
+    }
     var expiry = hit.get().expiryDate();
     if (batchNo.isEmpty() && expiry == null) return null;
     List<Lot> lots = inventory.pricedLots(List.of(productId)).getOrDefault(productId, List.of());
@@ -233,6 +239,7 @@ public class PosCatalogService {
     var stocks = inventory.stocks(ids);
     Map<UUID, String> variants = catalog.posVariantNames(ids);
     Map<UUID, List<Lot>> lotPriced = inventory.pricedLots(ids);
+    Map<UUID, List<BatchBarcodes.LotCode>> lotCodes = batchCodes == null ? Map.of() : batchCodes.lotCodes(ids);
     return items.stream().map(p -> {
       ProductPos a = pos.get(p.id());
       String variant = variants.getOrDefault(p.id(), "");
@@ -240,7 +247,8 @@ public class PosCatalogService {
       return new PosProduct(p.id(), p.nameEn(), p.nameGu(), p.pricePaise(), p.mrpPaise(), a.soldBy(), a.gstPercent(), a.hsn(),
           a.plu(), a.soldBy() == SoldBy.WEIGHT, stocks.get(p.id()).qty(), p.imageUrl(), p.coinRedeemable(), p.earnsCoins(),
           repo.barcodesOf(p.id()), pack, p.unit() == null ? "" : p.unit(), variant, DisplayNames.of(p.nameEn(), variant, pack),
-          LotInfo.of(lotPriced.getOrDefault(p.id(), List.of()), true, p.pricePaise(), p.mrpPaise()).orElse(null));
+          LotInfo.of(lotPriced.getOrDefault(p.id(), List.of()), true, p.pricePaise(), p.mrpPaise()).orElse(null),
+          lotCodes.getOrDefault(p.id(), List.of()));
     }).toList();
   }
 

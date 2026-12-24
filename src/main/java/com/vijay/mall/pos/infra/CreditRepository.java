@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Customer credit: the account, its ledger, and the repayments taken at the counter. */
 @Repository
 public class CreditRepository {
-  /** A customer's credit account: the amount owed and the limit, in paise (a limit of 0 means credit is off). */
+  /** A customer's account: what they owe (below zero: the advance the shop holds) and the limit, in paise (a limit of 0 means credit is off). */
   public record Account(UUID userId, long balancePaise, long limitPaise) {}
 
   /**
@@ -84,14 +84,20 @@ public class CreditRepository {
 
   /**
    * Moves the balance by {@code delta} and writes the ledger line. The caller must hold the lock from {@link #lock}.
-   * The balance can never go below zero.
+   * Below zero the customer has paid in advance.
    */
   @Transactional
   public Entry append(UUID userId, String kind, long delta, String refNo, UUID saleId, UUID returnId, UUID paymentId,
                       String note, UUID actorId, Instant now) {
+    return append(userId, kind, delta, refNo, saleId, returnId, paymentId, null, note, actorId, now);
+  }
+
+  /** As {@link #append}, for a line written by a receipt or payment voucher. */
+  @Transactional
+  public Entry append(UUID userId, String kind, long delta, String refNo, UUID saleId, UUID returnId, UUID paymentId, UUID voucherId,
+                      String note, UUID actorId, Instant now) {
     CreditAccountEntity a = accounts.lockById(userId).orElseThrow();
     long after = a.balancePaise + delta;
-    if (after < 0) throw new IllegalStateException("credit balance would go below zero");
     a.balancePaise = after;
     a.updatedAt = now;
     CreditLedgerEntity e = new CreditLedgerEntity();
@@ -104,10 +110,58 @@ public class CreditRepository {
     e.saleId = saleId;
     e.returnId = returnId;
     e.paymentId = paymentId;
+    e.voucherId = voucherId;
     e.note = note == null ? "" : note;
     e.actorId = actorId;
     e.createdAt = now;
-    return toEntry(ledgerJpa.save(e));
+    return toEntry(ledgerJpa.saveAndFlush(e)); // written at once: other queries of this transaction read it
+  }
+
+  // ---------- what is pending on each bill (the caller holds the account lock) ----------
+  /** The sum still pending on the customer's bills. */
+  public long pendingTotal(UUID userId) {
+    return ((Number) em.createNativeQuery("select coalesce(sum(pending_paise), 0) from pos_sale where customer_id = :u and pending_paise > 0")
+        .setParameter("u", userId).getSingleResult()).longValue();
+  }
+
+  /** What is still pending on one bill of this customer; empty when the bill is not theirs. */
+  public Optional<Long> pendingOf(UUID userId, UUID saleId) {
+    List<?> r = em.createNativeQuery("select pending_paise from pos_sale where id = :s and customer_id = :u").setParameter("s", saleId)
+        .setParameter("u", userId).getResultList();
+    return r.isEmpty() ? Optional.empty() : Optional.of(((Number) r.getFirst()).longValue());
+  }
+
+  /** Changes what is pending on a bill. */
+  @Transactional
+  public void addPending(UUID saleId, long delta) {
+    em.createNativeQuery("update pos_sale set pending_paise = pending_paise + :d where id = :s").setParameter("d", delta).setParameter("s", saleId)
+        .executeUpdate();
+  }
+
+  /**
+   * Takes money that names no bill off what the customer owes: from {@code first} (may be null), then from what is owed on no bill (an old
+   * balance), then from the oldest bills. Call it before the balance is moved.
+   */
+  @Transactional
+  public void settle(UUID userId, long balanceBefore, UUID first, long amount) {
+    long left = amount;
+    if (first != null) {
+      long take = Math.min(left, pendingOf(userId, first).orElse(0L));
+      if (take > 0) addPending(first, -take);
+      left -= take;
+      balanceBefore -= take;
+    }
+    left -= Math.min(left, Math.max(0, balanceBefore - pendingTotal(userId)));
+    if (left <= 0) return;
+    @SuppressWarnings("unchecked")
+    List<Object[]> open = em.createNativeQuery("select id, pending_paise from pos_sale where customer_id = :u and pending_paise > 0 order by created_at, id")
+        .setParameter("u", userId).getResultList();
+    for (Object[] o : open) {
+      if (left <= 0) break;
+      long take = Math.min(left, ((Number) o[1]).longValue());
+      addPending(o[0] instanceof UUID id ? id : UUID.fromString(o[0].toString()), -take);
+      left -= take;
+    }
   }
 
   /** How much credit earlier returns of this bill already cancelled, in paise. */

@@ -85,6 +85,7 @@ public class PosReturnService {
 
   /** The account a refund line follows: the one named, else the account of the bill's line of the same mode, else the mode's default. */
   private UUID refundAccount(SaleRecord sale, Pay p) {
+    if (PaymentRules.ADVANCE.equals(p.mode())) return null;
     if (moneyAccounts == null) return p.moneyAccountId();
     if (p.moneyAccountId() != null) return moneyAccounts.counterAccount(p.mode(), p.moneyAccountId(), "refunds.moneyAccountId", true);
     return moneyAccounts.refundAccount(p.mode(), sale.payments().stream().filter(x -> p.mode().equals(x.mode())).map(PaymentRecord::moneyAccountId).toList());
@@ -328,6 +329,8 @@ public class PosReturnService {
     sales.insertReturn(new ReturnRecord(returnId, noteNo, saleId, cashierId, in.reason() == null ? "" : in.reason().strip(),
         refundTotal, taxable, cgst, sgst, clawed, restore, now, items, refundRecords, creditAdjust, clawbackTotal), idemKey);
     if (creditAdjust > 0) credit.recordReturn(sale.customerId(), saleId, returnId, noteNo, creditAdjust, cashierId, now);
+    long kept = refunds.stream().filter(p -> PaymentRules.ADVANCE.equals(p.mode())).mapToLong(Pay::amountPaise).sum();
+    if (kept > 0) credit.keepRefund(sale.customerId(), saleId, returnId, noteNo, kept, cashierId, creditAdjust > 0 ? now.plusNanos(1000) : now);
     audit.log(cashierId, "RETURN", "pos_return", returnId, noteNo + " bill=" + sale.invoiceNo() + " refund=" + refundTotal
         + (clawbackTotal > 0 ? " couponClawback=" + clawbackTotal : ""));
     log.info("POS return note={} bill={} cashier={} refund={} creditReduced={} coinsClawed={} coinsRestored={}", noteNo,
@@ -343,7 +346,16 @@ public class PosReturnService {
     boolean split = in.refunds() != null && !in.refunds().isEmpty();
     boolean modeGiven = in.refundMode() != null && !in.refundMode().isBlank();
     if (split && modeGiven) throw ApiException.validation("refundMode", "cannot be combined with refunds: send one or the other");
-    if (split) return PayModes.normalize(in.refunds(), false, "refunds");
+    boolean advance = split ? in.refunds().stream().anyMatch(p -> p != null && PaymentRules.ADVANCE.equals(PaymentRules.normalizeMode(p.mode())))
+        : modeGiven && PaymentRules.ADVANCE.equals(PaymentRules.normalizeMode(in.refundMode()));
+    if (advance && sale.customerId() == null) throw ApiException.validation(split ? "refunds" : "refundMode", "the bill names no customer to keep an advance for");
+    if (split && !advance) return PayModes.normalize(in.refunds(), false, "refunds");
+    if (split) {
+      List<Pay> all = PayModes.normalize(in.refunds(), true, "refunds");
+      if (all.stream().anyMatch(p -> PaymentRules.CREDIT.equals(p.mode()))) throw ApiException.validation("refunds", PaymentRules.modeMessage("CREDIT", false));
+      return all;
+    }
+    if (advance) return List.of(new Pay(PaymentRules.ADVANCE, payOut, null));
     String mode;
     if (modeGiven) {
       try {
@@ -360,6 +372,7 @@ public class PosReturnService {
   /** The mode the bill was paid in when it was exactly one of CASH, UPI or CARD; otherwise CASH. */
   private static String billMode(SaleRecord sale) {
     List<String> modes = sale.payments().stream().map(p -> PaymentRules.normalizeMode(p.mode())).distinct().toList();
+    if (modes.size() == 1 && PaymentRules.ADVANCE.equals(modes.get(0)) && sale.customerId() != null) return PaymentRules.ADVANCE; // paid from the advance: goes back to it
     return modes.size() == 1 && PaymentRules.MODES.contains(modes.get(0)) ? modes.get(0) : "CASH";
   }
 

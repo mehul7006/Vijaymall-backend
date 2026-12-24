@@ -153,7 +153,7 @@ public class PurchaseRepository {
   public Map<UUID, List<Payment>> paymentsOf(List<UUID> purchaseIds) {
     Map<UUID, List<Payment>> out = new HashMap<>();
     if (purchaseIds.isEmpty()) return out;
-    jdbc.sql("select * from purchase_payment where purchase_id in (:ids) order by paid_at, created_at, id").param("ids", purchaseIds)
+    jdbc.sql("select * from purchase_payment where purchase_id in (:ids) and cancelled_at is null order by paid_at, created_at, id").param("ids", purchaseIds)
         .query(PurchaseRepository::payment).list().forEach(p -> out.computeIfAbsent(p.purchaseId(), k -> new ArrayList<>()).add(p));
     return out;
   }

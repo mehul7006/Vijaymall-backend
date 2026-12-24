@@ -117,12 +117,16 @@ public class PosService implements ReferenceLookup {
   /**
    * The open lot a batch label stands for, among the lots of a lot-priced product ({@code lots} in use order): same batch number
    * (letters in any case) and, when the label carries one, the same expiry date. Empty when the code is not a batch label of this
-   * product, the product is not lot-priced or that batch has no stock left.
+   * product, the product is not lot-priced or that batch has no stock left. The barcode of a single lot gives that lot, always.
    */
   private Optional<Lot> batchLot(UUID productId, String code, List<Lot> lots) {
-    if (code == null || code.isBlank() || batchCodes == null || lots == null || lots.isEmpty()) return Optional.empty();
+    if (code == null || code.isBlank() || batchCodes == null) return Optional.empty();
     Optional<BatchBarcodes.Hit> hit = batchCodes.find(code);
     if (hit.isEmpty() || !hit.get().productId().equals(productId)) return Optional.empty();
+    if (hit.get().lotId() != null) { // the barcode of one lot: always the price on its label
+      return inventory.lot(hit.get().lotId()).filter(l -> l.productId().equals(productId)).map(l -> l.withPriceIfNone(hit.get().pricePaise(), hit.get().mrpPaise()));
+    }
+    if (lots == null || lots.isEmpty()) return Optional.empty();
     String batch = hit.get().batchNo() == null ? "" : hit.get().batchNo().strip();
     LocalDate expiry = hit.get().expiryDate();
     if (batch.isEmpty() && expiry == null) return Optional.empty();
@@ -259,20 +263,23 @@ public class PosService implements ReferenceLookup {
     Set<UUID> ids = items.stream().map(Item::productId).collect(Collectors.toCollection(LinkedHashSet::new));
     boolean anyBatch = items.stream().anyMatch(it -> it.batchCode() != null && !it.batchCode().isBlank());
     Map<UUID, List<Lot>> priced = anyBatch ? inventory.pricedLots(ids) : Map.of();
-    // lines of one product merge, except that each scanned batch label keeps a line of its own
+    Map<UUID, ProductData> products = catalog.productsById(ids);
+    Map<UUID, ProductPos> attrs = catalog.attributesFor(ids);
+    // lines of one product merge, except that each scanned batch label and each weighed pack keeps a line of its own
     Map<Tag, Integer> mergedByTag = new LinkedHashMap<>();
     Map<Tag, UUID> productOfTag = new LinkedHashMap<>();
     Map<Tag, Lot> lotOfTag = new LinkedHashMap<>();
     for (Item it : items) {
       Optional<Lot> lot = batchLot(it.productId(), it.batchCode(), priced.get(it.productId()));
       Tag tag = lot.map(l -> new Tag(it.batchCode().strip().toUpperCase(java.util.Locale.ROOT), l.id()))
-          .orElse(new Tag("#" + it.productId(), null));
+          .orElseGet(() -> {
+            ProductPos a = attrs.get(it.productId());
+            return new Tag("#" + it.productId() + (a != null && a.soldBy() == SoldBy.WEIGHT ? "#" + mergedByTag.size() : ""), null);
+          });
       mergedByTag.merge(tag, it.qty(), Integer::sum);
       productOfTag.put(tag, it.productId());
       lot.ifPresent(l -> lotOfTag.put(tag, l));
     }
-    Map<UUID, ProductData> products = catalog.productsById(ids);
-    Map<UUID, ProductPos> attrs = catalog.attributesFor(ids);
     List<PricedLine> lines = new ArrayList<>();
     List<BillCalculator.Draft> drafts = new ArrayList<>();
     List<Tag> tags = new ArrayList<>();
@@ -313,7 +320,7 @@ public class PosService implements ReferenceLookup {
         out.add(p);
         continue;
       }
-      out.add(new Pay(p.mode(), p.amountPaise(), p.reference(), null, moneyAccounts.counterAccount(p.mode(), p.moneyAccountId(),
+      out.add(new Pay(p.mode(), p.amountPaise(), p.reference(), null, moneyAccounts.receiptAccount(p.mode(), p.moneyAccountId(),
           "payments[" + i + "].moneyAccountId", offline), p.terminalId()));
     }
     return out;
@@ -564,6 +571,8 @@ public class PosService implements ReferenceLookup {
     if (onCredit > 0 && customerId == null) {
       throw ApiException.validation("customerMobile", "customer mobile is needed to sell on credit");
     }
+    long fromAdvance = PaymentRules.advanceAmount(payLines);
+    if (fromAdvance > 0 && customerId == null) throw ApiException.validation("customerMobile", "customer mobile is needed to use an advance");
 
     UUID saleId = UUID.randomUUID();
     List<PaymentRecord> paid = withTerminalPayments(pays, saleId, cashierId);
@@ -608,7 +617,9 @@ public class PosService implements ReferenceLookup {
           + manual.reason() + " approvedBy=" + manual.approver());
     }
     flag(saleId, findings);
-    if (onCredit > 0) credit.chargeSale(customerId, onCredit, saleId, invoiceNo, cashierId, now);
+    if (fromAdvance > 0) credit.useAdvance(customerId, fromAdvance, saleId, invoiceNo, cashierId, now);
+    // a moment later, so the account's lines keep their order
+    if (onCredit > 0) credit.chargeSale(customerId, onCredit, saleId, invoiceNo, cashierId, fromAdvance > 0 ? now.plusNanos(1000) : now);
     audit.log(cashierId, "SALE", "pos_sale", saleId, invoiceNo + " total=" + payable);
     String type = PaymentRules.classify(payLines);
     Metrics.count(metrics, "mall.pos.sales", "Counter bills", "type", type, 1);
@@ -647,6 +658,7 @@ public class PosService implements ReferenceLookup {
         throw ApiException.validation("payments[" + i + "].moneyAccountId", "this payment was taken on another card machine than the account named");
       }
       UUID account = c.moneyAccountId() != null ? c.moneyAccountId() : p.moneyAccountId();
+      if (account == null && moneyAccounts != null) account = moneyAccounts.receiptAccount(p.mode(), null, field, true);
       String ref = p.reference() == null || p.reference().isBlank() ? c.reference() : p.reference();
       String terminal = c.terminalId() != null ? c.terminalId() : p.terminalId();
       out.add(new PaymentRecord(p.mode(), p.amountPaise(), ref, p.terminalPaymentId(), account, terminal, c.detail()));
@@ -742,6 +754,7 @@ public class PosService implements ReferenceLookup {
       }
     }
     List<PaymentRules.Line> payLines = pays.stream().map(p -> new PaymentRules.Line(p.mode(), p.amountPaise(), p.reference())).toList();
+    if (PaymentRules.advanceAmount(payLines) > 0) throw ApiException.validation("payments", "an advance cannot be used on an offline bill: it needs the customer's account");
     if (PaymentRules.creditAmount(payLines) > 0) {
       throw ApiException.validation("payments", "credit (udhar) cannot be given on an offline bill: it needs the customer's account");
     }
@@ -755,6 +768,7 @@ public class PosService implements ReferenceLookup {
     List<OfflineFinding> findings = new ArrayList<>();
     List<BillCalculator.Draft> drafts = new ArrayList<>();
     long[] lineDiscounts = new long[rungLines.size()];
+    List<Tag> tags = new ArrayList<>();
     for (int i = 0; i < rungLines.size(); i++) {
       RungLine l = rungLines.get(i);
       ProductData p = products.get(l.productId());
@@ -771,7 +785,9 @@ public class PosService implements ReferenceLookup {
       lineDiscounts[i] = l.discountPaise() == null ? 0 : l.discountPaise();
       if (lineDiscounts[i] > d.linePaise()) throw ApiException.validation("discountPaise", "discount is more than the line amount of " + name);
       drafts.add(d);
-      findings.addAll(differences(p, a, l, name, lineDiscounts[i]));
+      Optional<Lot> lot = batchLot(l.productId(), l.batchCode(), l.batchCode() == null ? null : inventory.pricedLots(List.of(l.productId())).get(l.productId()));
+      tags.add(lot.map(x -> new Tag(l.batchCode(), x.id())).orElse(Tag.NONE));
+      findings.addAll(differences(p, a, l, name, lineDiscounts[i], lot.map(Lot::pricePaise).orElse(p.pricePaise())));
     }
 
     long afterLineDiscounts = drafts.stream().mapToLong(BillCalculator.Draft::linePaise).sum() - Arrays.stream(lineDiscounts).sum();
@@ -799,7 +815,7 @@ public class PosService implements ReferenceLookup {
 
     UUID saleId = UUID.randomUUID();
     List<UUID> itemIds = bill.lines().stream().map(_ -> UUID.randomUUID()).toList();
-    OfflineTake offlineTake = takeOffline(cashierId, takenItems(bill, itemIds, null), saleId);
+    OfflineTake offlineTake = takeOffline(cashierId, takenItems(bill, itemIds, tags), saleId);
     findings.addAll(offlineTake.findings());
 
     ShopSetting shopInfo = shop.get();
@@ -825,15 +841,15 @@ public class PosService implements ReferenceLookup {
   }
 
   /** What differs between a rung line and the catalog today: a switched-off product, another price, another GST rate, a discount. */
-  private static List<OfflineFinding> differences(ProductData p, ProductPos a, RungLine l, String name, long discount) {
+  private static List<OfflineFinding> differences(ProductData p, ProductPos a, RungLine l, String name, long discount, long expected) {
     List<OfflineFinding> out = new ArrayList<>();
     if (!p.active()) {
       out.add(new OfflineFinding(OfflineExceptionKind.PRODUCT_INACTIVE, name + " has been switched off since the till downloaded it",
           p.id(), "active", "inactive"));
     }
-    if (l.unitPricePaise() != p.pricePaise()) {
+    if (l.unitPricePaise() != expected) {
       out.add(new OfflineFinding(OfflineExceptionKind.PRICE_CHANGED, name + " was charged Rs " + Money.plain(l.unitPricePaise())
-          + " but the catalog price is Rs " + Money.plain(p.pricePaise()), p.id(), String.valueOf(p.pricePaise()), String.valueOf(l.unitPricePaise())));
+          + " but the catalog price is Rs " + Money.plain(expected), p.id(), String.valueOf(expected), String.valueOf(l.unitPricePaise())));
     }
     if (l.gstPercent().compareTo(a.gstPercent()) != 0) {
       out.add(new OfflineFinding(OfflineExceptionKind.GST_CHANGED, name + " was billed at " + GstRates.plain(l.gstPercent()) + "% GST but the catalog rate is "

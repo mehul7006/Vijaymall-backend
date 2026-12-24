@@ -229,10 +229,11 @@ public class DayBookService {
                coalesce(sum(pp.amount_paise) filter (where pp.mode = 'CASH'), 0) cash,
                coalesce(sum(pp.amount_paise) filter (where pp.mode = 'UPI'), 0) upi,
                coalesce(sum(pp.amount_paise) filter (where pp.mode = 'CARD'), 0) card,
-               coalesce(sum(pp.amount_paise) filter (where pp.mode = 'CREDIT'), 0) udhar
+               coalesce(sum(pp.amount_paise) filter (where pp.mode = 'CREDIT'), 0) udhar,
+               coalesce(sum(pp.amount_paise) filter (where pp.mode = 'ADVANCE'), 0) advance
         from pos_sale s join pos_payment pp on pp.sale_id = s.id left join users u on u.id = s.customer_id
         where s.created_at >= :a and s.created_at < :b group by s.id, u.name""", a, b,
-        r -> splitLine(r, "COUNTER_BILL", "Counter bill")));
+        r -> withAdvance(splitLine(r, "COUNTER_BILL", "Counter bill"), r.getLong("advance"))));
     in.addAll(query("""
         select d.at, o.order_no ref, coalesce(nullif(u.name, ''), 'Online customer') party, o.total_paise amt
         from orders o join (select order_id, min(created_at) at from order_status_history where to_status in ('DELIVERED', 'PICKED_UP') group by order_id) d
@@ -256,12 +257,14 @@ public class DayBookService {
         select f.received_at at, f.reference ref, s.name party, f.amount_paise amt, f.mode
         from supplier_refund f join supplier s on s.id = f.supplier_id where f.received_at >= :a and f.received_at < :b""", a, b,
         r -> modeLine(r, "SUPPLIER_REFUND", "Refund from supplier")));
+    in.addAll(vouchers("IN", a, b));
     in.addAll(manual("IN", a, b));
     out.addAll(query("""
         select p.paid_at at, pu.invoice_no ref, pu.supplier_name party, p.amount_paise amt, p.mode, p.reference
         from purchase_payment p join purchase pu on pu.id = p.purchase_id
-        where p.mode <> 'CREDIT_NOTE' and p.reference <> 'LEGACY' and p.paid_at >= :a and p.paid_at < :b""", a, b,
+        where p.mode not in ('CREDIT_NOTE', 'ADVANCE') and p.reference <> 'LEGACY' and p.paid_at >= :a and p.paid_at < :b""", a, b,
         r -> modeLine(r, "SUPPLIER", "Supplier payment")));
+    out.addAll(vouchers("OUT", a, b));
     out.addAll(query("""
         select e.paid_at at, e.reference ref, coalesce(nullif(e.paid_to, ''), ps.name, '') party, h.name head, e.amount_paise amt, ma.kind, ma.name account
         from expense e join expense_head h on h.id = e.head_id join money_account ma on ma.id = e.money_account_id
@@ -275,14 +278,41 @@ public class DayBookService {
     out.addAll(query("""
         select rt.created_at at, rt.credit_note_no ref, coalesce(nullif(u.name, ''), 'Walk-in customer') party, x.amount_paise amt, x.mode
         from pos_refund_payment x join pos_return rt on rt.id = x.return_id join pos_sale s on s.id = rt.sale_id left join users u on u.id = s.customer_id
-        where rt.created_at >= :a and rt.created_at < :b""", a, b,
+        where x.mode <> 'ADVANCE' and rt.created_at >= :a and rt.created_at < :b""", a, b,
         r -> modeLine(r, "COUNTER_REFUND", "Refund to customer (return)")));
     out.addAll(query("""
         select r.created_at at, o.order_no ref, coalesce(nullif(u.name, ''), 'Online customer') party, r.amount_paise amt
         from refund r join payment p on p.id = r.payment_id join orders o on o.id = p.order_id left join users u on u.id = o.user_id
         where r.status <> 'FAILED' and p.provider <> 'cod' and r.created_at >= :a and r.created_at < :b""", a, b,
         r -> line(r, "ONLINE_REFUND", "Refund to online customer", "Online", false)));
+    // goods of an app order taken back and paid out in cash (cash-on-delivery orders): no provider refund exists for these
+    out.addAll(query("""
+        select r.created_at at, o.order_no ref, coalesce(nullif(u.name, ''), 'Online customer') party, r.refund_paise amt
+        from order_return r join orders o on o.id = r.order_id left join users u on u.id = o.user_id
+        where r.refund_mode = 'CASH' and r.refund_paise > 0 and r.created_at >= :a and r.created_at < :b""", a, b,
+        r -> line(r, "ONLINE_REFUND", "Refund to online customer (return)", "Cash", true)));
     out.addAll(manual("OUT", a, b));
+  }
+
+  /** Receipt and payment vouchers of customer and supplier accounts; a cancelled one shows again on the other side. */
+  private List<Line> vouchers(String dir, Timestamp a, Timestamp b) {
+    return jdbc.sql("""
+        select v.at, v.voucher_no ref, coalesce(s.name, nullif(u.name, ''), 'Customer') party, v.amount_paise amt, v.mode, v.party_type, v.reversal_of is not null rev
+        from party_voucher v left join users u on u.id = v.customer_id left join supplier s on s.id = v.supplier_id
+        where v.direction = :d and v.at >= :a and v.at < :b""").param("d", dir).param("a", a).param("b", b)
+        .query((r, i) -> {
+          boolean supplier = "SUPPLIER".equals(r.getString("party_type"));
+          if (r.getBoolean("rev")) return modeLine(r, "VOUCHER_CANCELLED", "IN".equals(dir) ? "Payment cancelled" : "Receipt cancelled");
+          if ("IN".equals(dir)) return modeLine(r, "PARTY_RECEIVED", supplier ? "Received from supplier" : "Received from customer");
+          return supplier ? modeLine(r, "SUPPLIER", "Supplier payment") : modeLine(r, "PARTY_PAID", "Paid to customer");
+        }).list();
+  }
+
+  /** A bill adjusted against the customer's advance says so; the advance is not money received again. */
+  private static Line withAdvance(Line l, long advance) {
+    if (advance == 0) return l;
+    String how = (l.how().isEmpty() ? "" : l.how() + " + ") + "Advance " + rs(advance);
+    return new Line(l.at(), l.kind(), l.ref(), l.party(), l.head(), how, l.cashPaise(), l.bankPaise(), l.udharPaise());
   }
 
   private interface Mapper { Line map(ResultSet r) throws SQLException; }

@@ -6,7 +6,7 @@ public final class CreditMath {
 
     /** What the customer can still buy on credit: the limit minus what they already owe (never negative). */
     public static long available(long limit, long balance) {
-        return Math.max(0, limit - balance);
+        return Math.max(0, limit - Math.max(0, balance)); // an advance (balance below zero) is not extra credit
     }
 
     /** True when {@code charge} more still keeps the balance within the limit. */

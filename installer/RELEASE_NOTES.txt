@@ -1,3 +1,7 @@
-- Return / refund: type only the last 4 digits of the bill (for example 0004). Matching bills show by themselves as you type, each with its date and time.
-- POS till: shows 20 product tiles by default. The owner can tap "Set tiles" on the till to change how many tiles show and to fix items at the front, in any order. Fixed items carry a red pin. A search still shows every match.
-- The tile number is also under Settings > Counter rules > "Product tiles on the till".
+- New: customer and supplier accounts. See who has to pay (Debtors) and whom you have to pay (Creditors), receive and pay money, use advances, and see every entry day by day.
+- New: Cashier rights. The admin ticks what each cashier may do (People > Cashier rights). By default a cashier does sales, returns, purchases, expenses, accounts, paying and receiving money, inventory, stock and labels. Salary, bank, reports and deleting products stay off until ticked. PLEASE CHECK THIS PAGE after the update.
+- New: favourite menu in the top bar with up to 10 pages of your own, and a shortcut key for every page (Alt+K shows them all).
+- Refunds paid to customers now show in the bank statement and the day book.
+- Purchase entry: the selling price is compulsory and updates the inventory.
+- A main bank account can be chosen for UPI and card money that names no account.
+- POS till: shows the number of items on the bill.

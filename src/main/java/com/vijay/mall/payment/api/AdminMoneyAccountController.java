@@ -93,6 +93,22 @@ public class AdminMoneyAccountController {
   @PutMapping("/{id}")
   public Account update(@PathVariable UUID id, @RequestBody Body b) { return accounts.update(CurrentUser.id(), id, b.input()); }
 
+  /** UPI, card and bank entries recorded without an account, and the bank account that new ones go to ({@code priorityAccountId}, null without a bank). */
+  @GetMapping("/untagged")
+  public java.util.Map<String, Object> untagged() {
+    var u = accounts.untagged();
+    var out = new java.util.LinkedHashMap<String, Object>();
+    out.put("entries", u.entries());
+    out.put("inPaise", u.inPaise());
+    out.put("outPaise", u.outPaise());
+    out.put("priorityAccountId", accounts.priorityBank().orElse(null));
+    return out;
+  }
+
+  /** Moves all entries without an account into this bank account; answers what was moved. */
+  @PostMapping("/{id}/take-untagged")
+  public com.vijay.mall.payment.infra.MoneyAccountRepository.Untagged takeUntagged(@PathVariable UUID id) { return accounts.assignUntagged(CurrentUser.id(), id); }
+
   /** Stops offering the account for new receipts. */
   @PostMapping("/{id}/deactivate")
   public Account deactivate(@PathVariable UUID id) { return accounts.deactivate(CurrentUser.id(), id); }

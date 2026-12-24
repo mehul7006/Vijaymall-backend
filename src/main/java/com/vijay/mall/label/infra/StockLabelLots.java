@@ -32,5 +32,17 @@ public class StockLabelLots implements LabelLotSource {
         .optional();
   }
 
+  @Override
+  public Optional<LotDetail> lot(UUID lotId) {
+    return jdbc.sql("""
+            select l.product_id, pi.packed_on, l.expiry_date, l.batch_no, l.price_paise, l.mrp_paise, l.qty_remaining
+            from stock_lot l left join purchase_item pi on pi.id = l.purchase_item_id where l.id = :l""")
+        .param("l", lotId)
+        .query((r, _) -> new LotDetail(r.getObject("product_id", UUID.class), new LotInfo(r.getObject("packed_on", LocalDate.class),
+            r.getObject("expiry_date", LocalDate.class), blankToNull(r.getString("batch_no"))), (Long) r.getObject("price_paise"),
+            (Long) r.getObject("mrp_paise"), r.getInt("qty_remaining")))
+        .optional();
+  }
+
   private static String blankToNull(String s) { return s == null || s.isBlank() ? null : s; }
 }
