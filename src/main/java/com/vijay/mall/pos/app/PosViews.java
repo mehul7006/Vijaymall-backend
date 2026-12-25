@@ -97,9 +97,15 @@ public final class PosViews {
    * @param name           the name printed on the till's receipt (optional; the catalog name is used when blank)
    * @param linePaise      the line amount the till charged before discount (optional; when given it must equal price x quantity,
    *                       with weighed items priced per 1000 g)
+   * @param batchCode      the batch label that was scanned (optional): its price is the expected one and its lot is used first
    */
   public record RungLine(UUID productId, Integer qty, Long unitPricePaise, @GstRateJson BigDecimal gstPercent, Long discountPaise, String name,
-                         Long linePaise) {}
+                         Long linePaise, String batchCode) {
+    /** A line that was not scanned from a batch label. */
+    public RungLine(UUID productId, Integer qty, Long unitPricePaise, BigDecimal gstPercent, Long discountPaise, String name, Long linePaise) {
+      this(productId, qty, unitPricePaise, gstPercent, discountPaise, name, linePaise, null);
+    }
+  }
 
   /** The bill as rung at an offline till. */
   public record Rung(List<RungLine> lines) {}
@@ -183,19 +189,19 @@ public final class PosViews {
    * is counter-only, stock on hand, coin flags and barcodes, plus the pack size, unit, variant name and the display name
    * (name with variant and pack size, such as {@code Basmati Rice Premium 1 kg}). {@code lot} is set for a lot-priced product with
    * stock: the lot the next unit comes from, the units left in it and the {@code nextPriceChange} notice (an offline till keeps it
-   * to show "after N more the price is X").
+   * to show "after N more the price is X"). {@code lotCodes} are the barcodes printed for single lots, each with its own price.
    */
   public record PosProduct(UUID productId, String name, String nameGu, long pricePaise, long mrpPaise, SoldBy soldBy,
                            @GstRateJson BigDecimal gstPercent, String hsn, String plu, boolean posOnly, int qtyOnHand, String imageUrl,
                            boolean coinRedeemable, boolean earnsCoins, List<String> barcodes, String packSize, String unit,
-                           String variantName, String displayName, LotInfo lot) {
+                           String variantName, String displayName, LotInfo lot, List<BatchBarcodes.LotCode> lotCodes) {
     /** A product with no lot information (no lot-priced stock). */
     public PosProduct(UUID productId, String name, String nameGu, long pricePaise, long mrpPaise, SoldBy soldBy,
                       BigDecimal gstPercent, String hsn, String plu, boolean posOnly, int qtyOnHand, String imageUrl,
                       boolean coinRedeemable, boolean earnsCoins, List<String> barcodes, String packSize, String unit,
                       String variantName, String displayName) {
       this(productId, name, nameGu, pricePaise, mrpPaise, soldBy, gstPercent, hsn, plu, posOnly, qtyOnHand, imageUrl,
-          coinRedeemable, earnsCoins, barcodes, packSize, unit, variantName, displayName, null);
+          coinRedeemable, earnsCoins, barcodes, packSize, unit, variantName, displayName, null, List.of());
     }
 
     /** A product without pack size, unit or variant details: the display name is the plain name. */
@@ -220,7 +226,7 @@ public final class PosViews {
   }
 
   /**
-   * A scanned batch label of a lot-priced item that still has stock: the till sends {@code code} back as the line's batchCode, and the
+   * A scanned batch label (of one stock lot, or of a batch of a lot-priced item that still has stock): the till sends {@code code} back as the line's batchCode, and the
    * line is billed at this batch's price and taken from this batch.
    */
   public record PosBatchScan(String code, String batchNo, java.time.LocalDate expiryDate, long pricePaise, long mrpPaise, int qtyLeft) {}

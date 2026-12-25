@@ -92,6 +92,11 @@ public class BarcodeGenerationService {
     return prefix.matches("2\\d{0,3}") ? prefix : Settings.BARCODE_STORE_PREFIX.fallback();
   }
 
+  /** A free store number for the barcode of one stock lot; the caller saves it (numbers are never handed out twice). */
+  @Transactional
+  public String nextNumber() { return allocate(null); }
+
+  /** Takes the next free number and, with a variant, saves it as that variant's barcode. */
   private String allocate(UUID variantId) {
     String prefix = storePrefix();
     int width = 12 - prefix.length();
@@ -101,7 +106,7 @@ public class BarcodeGenerationService {
       if (digits.length() > width) break;
       String code = Gtin.withCheckDigit(prefix + "0".repeat(width - digits.length()) + digits);
       if (looksLikeWeighedLabelInUse(code)) continue;
-      if (repo.addBarcode(variantId, code, clock.instant())) return code;
+      if (variantId == null ? repo.productByBarcode(code).isEmpty() : repo.addBarcode(variantId, code, clock.instant())) return code;
     }
     throw ApiException.conflict("BARCODE_RANGE_FULL", "No free store barcode number is left for prefix " + prefix, Map.of("prefix", prefix));
   }

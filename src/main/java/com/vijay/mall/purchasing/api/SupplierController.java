@@ -38,11 +38,11 @@ public class SupplierController {
   @Autowired
   void setOps(AdminOps ops) { this.ops = ops; }
 
-  /** Request body for adding or changing a supplier: name (required), optional GSTIN, 2-digit state code, phone, address, e-mail, 6-digit pincode and payment terms in days. */
+  /** Request body for adding or changing a supplier: name (required), optional GSTIN, 2-digit state code, phone, address, e-mail, 6-digit pincode, payment terms in days and the unregistered (no GST number) tick. */
   public record SupplierBody(@NotBlank @Size(max = 120) String name, @Size(max = 15) String gstin, @Size(max = 2) String stateCode,
                              @Size(max = 20) String phone, @Size(max = 300) String address, @Size(max = 254) String email,
-                             @Size(max = 6) String pincode, @Min(0) @Max(365) Integer paymentTermsDays) {
-    SupplierService.Input toInput() { return new SupplierService.Input(name, gstin, stateCode, phone, address, email, pincode, paymentTermsDays); }
+                             @Size(max = 6) String pincode, @Min(0) @Max(365) Integer paymentTermsDays, Boolean unregistered) {
+    SupplierService.Input toInput() { return new SupplierService.Input(name, gstin, stateCode, phone, address, email, pincode, paymentTermsDays, unregistered); }
   }
 
   private final SupplierService suppliers;

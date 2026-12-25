@@ -103,6 +103,36 @@ public class MoneyAccountRepository {
         .query(this::row).list();
   }
 
+  /** Bank money without an account: the number of entries, and the money in and out. */
+  public record Untagged(long entries, long inPaise, long outPaise) {}
+
+  private static final String UNTAGGED_SALE = "money_account_id is null and mode in ('UPI','CARD') and not exists (select 1 from settlement_item si where si.pos_payment_id = pos_payment.id)";
+  private static final String UNTAGGED_SUPPLIER = "money_account_id is null and mode not in ('CASH','CREDIT_NOTE','ADVANCE') and reference <> 'LEGACY'";
+  private static final String UNTAGGED_BANK = "money_account_id is null and mode not in ('CASH','ADVANCE')";
+
+  /** Every UPI, card or bank entry that names no account (settled counter payments and entries from before payments were kept are left out). */
+  public Untagged untagged() {
+    return jdbc.sql("select count(*) n, coalesce(sum(i), 0) i, coalesce(sum(o), 0) o from ("
+        + "select amount_paise i, 0::bigint o from pos_payment where " + UNTAGGED_SALE
+        + " union all select amount_paise, 0 from credit_payment_line where " + UNTAGGED_BANK
+        + " union all select 0, amount_paise from pos_refund_payment where " + UNTAGGED_BANK
+        + " union all select 0, amount_paise from purchase_payment where " + UNTAGGED_SUPPLIER
+        + " union all select amount_paise, 0 from supplier_refund where " + UNTAGGED_BANK
+        + " union all select case when direction = 'IN' then amount_paise else 0 end, case when direction = 'OUT' then amount_paise else 0 end from party_voucher where " + UNTAGGED_BANK + ") u")
+        .query((r, _) -> new Untagged(r.getLong("n"), r.getLong("i"), r.getLong("o"))).single();
+  }
+
+  /** Puts all of {@link #untagged} on one account; returns how many entries changed. */
+  public int assignUntagged(UUID account) {
+    int n = 0;
+    for (String t : List.of("pos_payment set money_account_id = :a where " + UNTAGGED_SALE, "credit_payment_line set money_account_id = :a where " + UNTAGGED_BANK,
+        "pos_refund_payment set money_account_id = :a where " + UNTAGGED_BANK, "purchase_payment set money_account_id = :a where " + UNTAGGED_SUPPLIER,
+        "supplier_refund set money_account_id = :a where " + UNTAGGED_BANK, "party_voucher set money_account_id = :a where " + UNTAGGED_BANK)) {
+      n += jdbc.sql("update " + t).param("a", account).update();
+    }
+    return n;
+  }
+
   /** How many active accounts of this kind exist. */
   public long countActive(String kind) {
     return jdbc.sql("select count(*) from money_account where active and kind = :k").param("k", kind).query(Long.class).single();
@@ -172,7 +202,7 @@ public class MoneyAccountRepository {
         + "or exists(select 1 from settlement where money_account_id = :id) or exists(select 1 from money_account_entry where money_account_id = :id) "
         + "or exists(select 1 from card_terminal_session where money_account_id = :id) "
         + "or exists(select 1 from payment_terminal where money_account_id = :id) or exists(select 1 from purchase_payment where money_account_id = :id) or exists(select 1 from credit_payment_line where money_account_id = :id) "
-        + "or exists(select 1 from supplier_refund where money_account_id = :id) or exists(select 1 from money_account where settles_to_account_id = :id)")
+        + "or exists(select 1 from party_voucher where money_account_id = :id) or exists(select 1 from supplier_refund where money_account_id = :id) or exists(select 1 from money_account where settles_to_account_id = :id)")
         .param("id", id).query(Boolean.class).single();
   }
 

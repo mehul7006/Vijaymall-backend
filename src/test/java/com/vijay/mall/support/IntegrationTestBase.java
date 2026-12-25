@@ -45,6 +45,8 @@ public abstract class IntegrationTestBase {
     r.add("spring.datasource.username", () -> PG == null ? "postgres" : PG.getUsername());
     r.add("spring.datasource.password", () -> PG == null ? "" : PG.getPassword());
     r.add("app.bank.require-account", () -> "false"); // older tests pay by bank without naming an account; BankLedgerIT switches the rule on
+    r.add("app.purchase.selling-price-required", () -> "false"); // older tests buy without a price; PurchasePriceRequiredIT switches the rule on
+    r.add("app.supplier.details-required", () -> "false"); // older tests use suppliers without a mobile or GST number; PartyAccountsIT switches the rule on
     r.add("app.rate-limit.otp-per-ip-hour", () -> 100000); // every test logs in from the same address
     r.add("app.rate-limit.api-per-minute", () -> 100000);
     r.add("app.rate-limit.otp-per-email-hour", () -> 100000); // the admin signs in again in nearly every test

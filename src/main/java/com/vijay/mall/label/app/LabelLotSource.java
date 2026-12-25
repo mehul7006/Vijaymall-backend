@@ -14,6 +14,12 @@ public interface LabelLotSource {
   /** The dates and batch of a lot; any part may be null. */
   record LotInfo(LocalDate packedOn, LocalDate bestBefore, String batchNo) {}
 
+  /** One stock lot to print labels for: whose it is, its own price and MRP (null: the product's) and the units left. */
+  record LotDetail(UUID variantId, LotInfo info, Long pricePaise, Long mrpPaise, int left) {}
+
+  /** The details of one stock lot, or empty when there is none with this id. */
+  default Optional<LotDetail> lot(UUID lotId) { return Optional.empty(); }
+
   /** The lot information for a variant, or empty. */
   Optional<LotInfo> lotFor(UUID variantId);
 }

@@ -31,9 +31,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/admin/labels")
 public class AdminLabelController {
-  /** One variant to print: {@code copies} is a whole number 1 to 500 or the word {@code fromStock}. */
+  /**
+   * One variant to print: {@code copies} is a whole number 1 to 500 or the word {@code fromStock}. With {@code lotId} (a stock lot of the
+   * variant) the labels carry that lot's price, dates and own barcode, and scanning them bills that price.
+   */
   @Schema(name = "LabelItemBody")
-  public record ItemBody(@NotNull UUID variantId, @NotNull Object copies) {}
+  public record ItemBody(@NotNull UUID variantId, @NotNull Object copies, UUID lotId) {}
 
   /**
    * Print request. {@code startPosition} (sheet templates only) is the first cell to use on the first page. The dates and batch
@@ -79,7 +82,7 @@ public class AdminLabelController {
    */
   @PostMapping
   public ResponseEntity<?> print(@Valid @RequestBody PrintBody b) {
-    List<LabelService.Item> items = b.items().stream().map(i -> new LabelService.Item(i.variantId(), i.copies())).toList();
+    List<LabelService.Item> items = b.items().stream().map(i -> new LabelService.Item(i.variantId(), i.copies(), i.lotId())).toList();
     LabelService.Printed out = labels.print(new LabelService.Request(b.templateId(), items, b.mode(), b.startPosition(), b.packedOn(), b.bestBefore(),
         b.batchNo(), b.offsetXMm(), b.offsetYMm()), CurrentUser.id());
     ResponseEntity.BodyBuilder res = ResponseEntity.ok().header("X-Label-Count", Integer.toString(out.labels()))

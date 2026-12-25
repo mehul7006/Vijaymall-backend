@@ -93,8 +93,8 @@ public class PurchaseService {
    * GST mode (default from the shop setting {@code purchase.gstMode}), a document discount (percent wins when above zero), freight with its
    * GST percent, {@code roundToRupee}, the total the app expects ({@code expectedTotalPaise}, refused when different from the server's),
    * and the payment made now (status PAID, PARTIAL or PENDING, paid amount, mode, reference, money account) and the due date.
-   * {@code useCreditPaise} pays that much of the bill with the supplier's credit notes (oldest first); the payment status and paid amount
-   * then describe the money paid for what is left (total minus the credit used).
+   * {@code useCreditPaise} pays that much of the bill with the supplier's credit notes (oldest first); {@code useAdvancePaise} does the same with the advance
+   * paid to the supplier earlier. The payment status and paid amount then describe the money paid for what is left (total minus both).
    */
   @Schema(name = "PurchaseInput")
   public record Input(UUID supplierId, @Size(max = 120) String supplierName, @Size(max = 60) String invoiceNo, @Size(max = 200) String note,
@@ -103,7 +103,7 @@ public class PurchaseService {
                       @Size(max = 2) String supplierStateCode, @Size(max = 12) String gstMode, BigDecimal docDiscountPercent, Long docDiscountPaise,
                       Long freightPaise, Integer freightGstPercent, Boolean roundToRupee, Long expectedTotalPaise,
                       @Size(max = 10) String paymentStatus, Long paidPaise, @Size(max = 10) String paymentMode, LocalDate dueDate,
-                      @Size(max = 80) String paymentRef, UUID moneyAccountId, Long useCreditPaise) {
+                      @Size(max = 80) String paymentRef, UUID moneyAccountId, Long useCreditPaise, Long useAdvancePaise) {
     /** Without credit use. */
     public Input(UUID supplierId, String supplierName, String invoiceNo, String note, List<ItemInput> items, LocalDate invoiceDate,
                  LocalDate receivedDate, String attachmentNote, String supplierPhone, String supplierGstin, String supplierStateCode, String gstMode,
@@ -112,7 +112,7 @@ public class PurchaseService {
                  UUID moneyAccountId) {
       this(supplierId, supplierName, invoiceNo, note, items, invoiceDate, receivedDate, attachmentNote, supplierPhone, supplierGstin,
           supplierStateCode, gstMode, docDiscountPercent, docDiscountPaise, freightPaise, freightGstPercent, roundToRupee, expectedTotalPaise,
-          paymentStatus, paidPaise, paymentMode, dueDate, paymentRef, moneyAccountId, null);
+          paymentStatus, paidPaise, paymentMode, dueDate, paymentRef, moneyAccountId, null, null);
     }
   }
 
@@ -413,6 +413,14 @@ public class PurchaseService {
         }
       }
     }
+    if (settings.getBool(Settings.PURCHASE_PRICE_REQUIRED)) {
+      for (int i = 0; i < items.size(); i++) {
+        Long price = items.get(i).sellingPricePaise();
+        if (price == null || price <= 0) {
+          throw ApiException.validation("items[" + i + "].sellingPricePaise", "Selling price is required for " + names.get(items.get(i).productId()));
+        }
+      }
+    }
     Map<UUID, ProductPos> defaults = pos.attributesFor(seen);
     Set<UUID> configured = pos.configured(seen);
     Map<UUID, GstService.Defaults> masters = masterAnswers(items, defaults, configured);
@@ -450,8 +458,11 @@ public class PurchaseService {
     var now = clock.instant();
     long creditUse = money(in.useCreditPaise(), "useCreditPaise");
     if (creditUse > math.totalPaise()) throw ApiException.validation("useCreditPaise", "at most the total (" + math.totalPaise() + ")");
+    long advanceUse = money(in.useAdvancePaise(), "useAdvancePaise");
+    if (creditUse + advanceUse > math.totalPaise()) throw ApiException.validation("useAdvancePaise", "at most what is left of the total (" + (math.totalPaise() - creditUse) + ")");
+    if (advanceUse > 0 && creditService == null) throw ApiException.validation("useAdvancePaise", "advance use is not available");
     if (creditUse > 0 && creditService == null) throw ApiException.validation("useCreditPaise", "credit use is not available");
-    PaymentPlan pay = paymentPlan(in, math.totalPaise() - creditUse);
+    PaymentPlan pay = paymentPlan(in, math.totalPaise() - creditUse - advanceUse);
     LocalDate dueDate = dueDate(in.dueDate(), invoiceDate, supplier);
     List<Line> lines = new ArrayList<>();
     for (int i = 0; i < items.size(); i++) lines.add(line(items.get(i), mathLines.get(i), math.lines().get(i), basis.get(items.get(i).productId())));
@@ -463,6 +474,7 @@ public class PurchaseService {
         : new PurchaseRepository.Payment(UUID.randomUUID(), id, pay.paid(), pay.mode(), pay.reference(), "", paymentAccount(pay.mode(), in.moneyAccountId(), "moneyAccountId"), now, actor, now);
     repo.insert(header, idemKey, lines, first);
     if (creditUse > 0) creditService.useCreditInTx(actor, supplier.id(), id, creditUse);
+    if (advanceUse > 0) creditService.useAdvanceInTx(actor, supplier.id(), id, advanceUse);
 
     applyToVariants(actor, id, items);
     receiveStock(actor, id, lines, receivedDate);
@@ -549,11 +561,17 @@ public class PurchaseService {
     return supplier.paymentTermsDays() > 0 ? invoiceDate.plusDays(supplier.paymentTermsDays()) : null;
   }
 
-  /** Updates the product's MRP and selling price for the lines that ask for it (the admin's choice); each change is audited. */
+  /**
+   * Updates the product's MRP and selling price for the lines that ask for it, and for every line when the selling price is compulsory
+   * ({@code purchase.sellingPriceRequired}); each change is audited. The latest purchase's price is then the product's price at once, also for
+   * a product that sells by lot; stock already on the shelf keeps its old price on its own lot, for its own barcode.
+   */
   private void applyToVariants(UUID actor, UUID purchaseId, List<ItemInput> items) {
+    boolean always = settings.getBool(Settings.PURCHASE_PRICE_REQUIRED);
     for (ItemInput l : items) {
-      if (!Boolean.TRUE.equals(l.applyToVariant())) continue;
+      if (!Boolean.TRUE.equals(l.applyToVariant()) && !always) continue;
       AdminProduct before = catalog.adminGet(l.productId());
+      if (always) inventory.keepLotPrices(l.productId(), before.pricePaise(), before.mrpPaise());
       Map<String, Object> patch = new LinkedHashMap<>();
       if (l.mrpPaise() != null) patch.put("mrpPaise", l.mrpPaise());
       if (l.sellingPricePaise() != null) patch.put("pricePaise", l.sellingPricePaise());

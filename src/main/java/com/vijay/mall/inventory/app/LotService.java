@@ -72,6 +72,25 @@ public class LotService {
     this.events = events;
   }
 
+  private com.vijay.mall.config.RuntimeSettings settings;
+
+  /** Optional (plain unit tests run without it): the shop's pricing rule. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setSettings(com.vijay.mall.config.RuntimeSettings settings) { this.settings = settings; }
+
+  /**
+   * True when a product's price is always the one of its latest purchase ({@code purchase.sellingPriceRequired}): the price then never goes
+   * back to an older lot's, and only a scanned lot barcode bills a lot's own price.
+   */
+  private boolean latestPriceRules() { return settings != null && settings.getBool(com.vijay.mall.config.Settings.PURCHASE_PRICE_REQUIRED); }
+
+  /** One lot, with or without stock left. */
+  public Optional<Lot> find(UUID lotId) { return repo.findLot(lotId); }
+
+  /** Keeps the price now on the product for its lots that have none of their own, before the product's price is changed by a purchase. */
+  @Transactional
+  public void keepPrice(UUID productId, long pricePaise, long mrpPaise) { repo.keepPrice(productId, pricePaise, mrpPaise); }
+
   /** The state of one product's lots while a request is being served: what is left in memory, and what must be written. */
   private static final class Working {
     final ProductLots product;
@@ -255,6 +274,7 @@ public class LotService {
 
   /** For each lot-priced product: sets the product's price and MRP to those of the lot that sells next; announces a change. */
   private void syncPrices(Collection<ProductLots> products, Map<UUID, Working> work, Instant now) {
+    if (latestPriceRules()) return;
     boolean changed = false;
     for (ProductLots p : products) {
       if (!p.lotPriced()) continue;
@@ -275,11 +295,15 @@ public class LotService {
   public Optional<LotInfo> info(UUID productId, long pricePaise, long mrpPaise) {
     ProductLots p = repo.openLots(productId);
     List<Lot> ordered = p.inUseOrder();
-    return LotInfo.of(ordered, p.lotPriced(), pricePaise, mrpPaise);
+    return LotInfo.of(ordered, p.lotPriced() && !latestPriceRules(), pricePaise, mrpPaise);
   }
 
-  /** The lots in use order of the lot-priced products among these, for pricing counter lines and capping online quantities. */
+  /**
+   * The lots in use order of the lot-priced products among these, for pricing counter lines and capping online quantities. Empty while
+   * the latest purchase's price rules (see {@link #latestPriceRules}).
+   */
   public Map<UUID, List<Lot>> pricedLots(Collection<UUID> productIds) {
+    if (latestPriceRules()) return Map.of();
     Map<UUID, List<Lot>> out = new LinkedHashMap<>();
     repo.openLotPriced(productIds).forEach((id, p) -> out.put(id, p.inUseOrder()));
     return out;

@@ -12,6 +12,9 @@ public final class PaymentRules {
     /** Pay later: the customer owes the shop. Only bills can use it, never refunds or repayments. */
     public static final String CREDIT = "CREDIT";
 
+    /** The customer's own advance, received earlier: pays a bill, or keeps a refund on the account. Never counted as money again. */
+    public static final String ADVANCE = "ADVANCE";
+
     private PaymentRules() { }
 
     /** Trims and upper-cases a payment mode so {@code " cash "} matches {@code CASH}; null stays null. No other aliases exist. */
@@ -28,7 +31,7 @@ public final class PaymentRules {
      */
     public static String requireMode(String raw, boolean allowCredit) {
         String mode = normalizeMode(raw);
-        if (mode == null || !(MODES.contains(mode) || (allowCredit && CREDIT.equals(mode)))) {
+        if (mode == null || !(MODES.contains(mode) || (allowCredit && (CREDIT.equals(mode) || ADVANCE.equals(mode))))) {
             throw new IllegalArgumentException(modeMessage(raw, allowCredit));
         }
         return mode;
@@ -88,6 +91,11 @@ public final class PaymentRules {
         return lines.stream().filter(l -> CREDIT.equals(l.mode())).mapToLong(Line::amountPaise).sum();
     }
 
+    /** The part of a bill paid from the customer's advance (0 when none). */
+    public static long advanceAmount(List<Line> lines) {
+        return lines.stream().filter(l -> ADVANCE.equals(l.mode())).mapToLong(Line::amountPaise).sum();
+    }
+
     /**
      * Names how a bill was paid, for reports: NONE (nothing to pay), CASH / UPI / CARD (one mode), SPLIT (several
      * ways, none on credit), CREDIT (all on credit) or HYBRID (part on credit, the rest paid now).
@@ -112,8 +120,11 @@ public final class PaymentRules {
         if (allowCredit && lines.stream().filter(l -> CREDIT.equals(l.mode())).count() > 1) {
             throw new IllegalArgumentException("only one credit payment is allowed on a bill");
         }
+        if (lines.stream().filter(l -> ADVANCE.equals(l.mode())).count() > 1) {
+            throw new IllegalArgumentException("only one advance payment is allowed");
+        }
         lines.forEach(l -> {
-            boolean ok = (l.mode() != null && MODES.contains(l.mode())) || (allowCredit && CREDIT.equals(l.mode()));
+            boolean ok = (l.mode() != null && MODES.contains(l.mode())) || (allowCredit && CREDIT.equals(l.mode())) || ADVANCE.equals(l.mode());
             if (!ok) throw new IllegalArgumentException(modeMessage(l.mode(), allowCredit));
             if (l.amountPaise() <= 0) {
                 throw new IllegalArgumentException("payment amounts must be positive");

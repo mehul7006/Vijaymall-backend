@@ -88,10 +88,14 @@ public class LabelService {
   }
 
   /**
-   * One variant to print. {@code copies} is a whole number 1 to 500 or the word {@code fromStock}.
+   * One variant to print. {@code copies} is a whole number 1 to 500 or the word {@code fromStock}. {@code lotId} (optional) prints the
+   * labels of one stock lot: its price, MRP, dates and batch, with a barcode of its own that bills that price at the counter.
    */
   @Schema(name = "LabelPrintItem")
-  public record Item(UUID variantId, Object copies) {}
+  public record Item(UUID variantId, Object copies, UUID lotId) {
+    /** Labels that belong to no lot in particular. */
+    public Item(UUID variantId, Object copies) { this(variantId, copies, null); }
+  }
 
   /**
    * A print request. {@code startPosition} (1-based) is only for SHEET templates. The dates and batch are printed on every label
@@ -187,7 +191,7 @@ public class LabelService {
           .filter(c -> t.barcodeType() != BarcodeType.EAN13 || c.length() == 13 && Gtin.isValid(c)).findFirst().orElse(SAMPLE_EAN);
       Map<UUID, String> marks = details == null ? Map.of() : details.marks(List.of(variantId));
       data = data(new Request(t.id(), List.of(new Item(variantId, 1)), Mode.JSON, null, null, null, null), p, shopName,
-          DisplayNames.of(p.nameEn(), variant, ""), barcode, s, marks.get(variantId));
+          DisplayNames.of(p.nameEn(), variant, ""), barcode, s, marks.get(variantId), null);
     } else {
       LocalDate today = LocalDate.now(clock);
       data = new LabelData(shopName, "Walnut (Akhrot)", "અખરોટ", "250 g", 45000, 38500, "Rs 154.00/100 g", today, today.plusYears(1), "VSM2027",
@@ -241,10 +245,17 @@ public class LabelService {
     for (int i = 0; i < items.size(); i++) {
       if (!products.containsKey(items.get(i).variantId())) throw ApiException.validation("items[" + i + "].variantId", "unknown variant");
     }
-    List<Integer> copies = copies(items, ids);
+    Map<UUID, LabelLotSource.LotDetail> chosen = new java.util.HashMap<>();
+    for (int i = 0; i < items.size(); i++) {
+      Item item = items.get(i);
+      if (item.lotId() == null) continue;
+      chosen.put(item.lotId(), lots.lot(item.lotId()).filter(l -> l.variantId().equals(item.variantId()))
+          .orElseThrow(() -> ApiException.validation("items[" + items.indexOf(item) + "].lotId", "unknown stock lot of this item")));
+    }
+    List<Integer> copies = copies(items, ids, chosen);
     int total = copies.stream().mapToInt(Integer::intValue).sum();
     if (total > MAX_LABELS) throw ApiException.validation("items", "at most " + MAX_LABELS + " labels per print, this asks for " + total);
-    PrintJob job = new PrintJob(t, settings.getInt(Settings.LABEL_DPI), start, entries(t, req, items, products, copies, actor),
+    PrintJob job = new PrintJob(t, settings.getInt(Settings.LABEL_DPI), start, entries(t, req, items, products, copies, chosen, actor),
         offset("offsetXMm", req.offsetXMm()), offset("offsetYMm", req.offsetYMm()));
     guardGujarati(job, req.mode());
     Printed printed = render(job, req.mode());
@@ -266,7 +277,7 @@ public class LabelService {
   }
 
   /** The label count of each item, in request order. */
-  private List<Integer> copies(List<Item> items, List<UUID> ids) {
+  private List<Integer> copies(List<Item> items, List<UUID> ids, Map<UUID, LabelLotSource.LotDetail> chosen) {
     Map<UUID, InventoryRepository.Stock> stocks = items.stream().anyMatch(i -> isFromStock(i.copies())) ? inventory.stocks(ids) : Map.of();
     List<Integer> out = new ArrayList<>();
     for (int i = 0; i < items.size(); i++) {
@@ -274,7 +285,7 @@ public class LabelService {
       String field = "items[" + i + "].copies";
       int n;
       if (isFromStock(item.copies())) {
-        int stock = stocks.containsKey(item.variantId()) ? stocks.get(item.variantId()).qty() : 0;
+        int stock = item.lotId() != null ? chosen.get(item.lotId()).left() : stocks.containsKey(item.variantId()) ? stocks.get(item.variantId()).qty() : 0;
         if (stock <= 0) throw ApiException.validation(field, "there is no stock to print labels for");
         n = Math.min(stock, MAX_COPIES);
       } else if (item.copies() instanceof Integer c && c >= 1 && c <= MAX_COPIES) {
@@ -290,7 +301,7 @@ public class LabelService {
   private static boolean isFromStock(Object copies) { return copies instanceof String s && FROM_STOCK.equalsIgnoreCase(s.strip()); }
 
   private List<PrintJob.Entry> entries(LabelTemplate t, Request req, List<Item> items, Map<UUID, ProductData> products, List<Integer> counts,
-                                       UUID actor) {
+                                       Map<UUID, LabelLotSource.LotDetail> chosen, UUID actor) {
     List<UUID> ids = items.stream().map(Item::variantId).distinct().toList();
     Map<UUID, String> variantNames = catalog.posVariantNames(ids);
     Map<UUID, ProductPos> attributes = posCatalog.attributesFor(ids);
@@ -305,11 +316,19 @@ public class LabelService {
       if (pos != null && pos.soldBy() == SoldBy.WEIGHT) {
         throw ApiException.validation("items[" + i + "].variantId", p.nameEn() + " is sold by weight and has no pack barcode to print");
       }
-      String barcode = barcodeFor(t.barcodeType(), p.id(), actor);
+      LabelLotSource.LotDetail lot = items.get(i).lotId() == null ? null : chosen.get(items.get(i).lotId());
+      // the lot's barcode replaces the item's own: none is made for the item just to print a lot
+      String barcode = lot != null && batchCodes != null ? posCatalog.barcodesOf(p.id()).stream().findFirst().orElse("") : barcodeFor(t.barcodeType(), p.id(), actor);
       String variant = variantNames.getOrDefault(p.id(), "");
-      LabelData data = data(req, p, shopName, DisplayNames.of(p.nameEn(), variant, ""), barcode, shopDetails, marks.get(p.id()));
+      LabelData data = data(req, p, shopName, DisplayNames.of(p.nameEn(), variant, ""), barcode, shopDetails, marks.get(p.id()), lot);
       LabelTemplate lt = t;
-      if (batchCodes != null && batchCodes.enabled() && t.barcodeType() != BarcodeType.QR) {
+      if (lot != null && batchCodes != null) {
+        String productCode = pos != null && pos.plu() != null && !pos.plu().isBlank() ? pos.plu() : barcode;
+        barcode = batchCodes.codeForLot(p.id(), items.get(i).lotId(), new BatchBarcodes.Source(productCode, variant.isBlank() ? p.packSize() : variant,
+            data.batchNo(), data.bestBefore(), data.packedOn(), data.mrpPaise()), t.barcodeType() != BarcodeType.QR, data.pricePaise(), generation::nextNumber);
+        data = data.withBarcode(barcode);
+        if (t.barcodeType() == BarcodeType.EAN13 && !barcode.matches("\\d{13}")) lt = t.withBarcodeType(BarcodeType.CODE128);
+      } else if (batchCodes != null && batchCodes.enabled() && t.barcodeType() != BarcodeType.QR) {
         String productCode = pos != null && pos.plu() != null && !pos.plu().isBlank() ? pos.plu() : barcode;
         Optional<String> code = batchCodes.codeFor(p.id(), new BatchBarcodes.Source(productCode, variant.isBlank() ? p.packSize() : variant,
             data.batchNo(), data.bestBefore(), data.packedOn(), p.mrpPaise()));
@@ -329,11 +348,14 @@ public class LabelService {
     return out;
   }
 
-  private LabelData data(Request req, ProductData p, String shopName, String name, String barcode, LabelShopDetails.Shop s, String mark) {
-    LabelLotSource.LotInfo lot = lots.lotFor(p.id()).orElse(new LabelLotSource.LotInfo(null, null, null));
+  private LabelData data(Request req, ProductData p, String shopName, String name, String barcode, LabelShopDetails.Shop s, String mark,
+                         LabelLotSource.LotDetail chosen) {
+    LabelLotSource.LotInfo lot = chosen != null ? chosen.info() : lots.lotFor(p.id()).orElse(new LabelLotSource.LotInfo(null, null, null));
+    long price = chosen != null && chosen.pricePaise() != null ? chosen.pricePaise() : p.pricePaise();
+    long mrp = Math.max(price, chosen != null && chosen.mrpPaise() != null ? chosen.mrpPaise() : p.mrpPaise());
     String batch = req.batchNo() == null || req.batchNo().isBlank() ? lot.batchNo() : req.batchNo().strip();
-    return new LabelData(shopName, name, p.nameGu(), p.packSize(), p.mrpPaise(), p.pricePaise(),
-        PackSize.pricePerUnit(p.packSize(), p.pricePaise()).orElse(null), req.packedOn() == null ? lot.packedOn() : req.packedOn(),
+    return new LabelData(shopName, name, p.nameGu(), p.packSize(), chosen == null ? p.mrpPaise() : mrp, price,
+        PackSize.pricePerUnit(p.packSize(), price).orElse(null), req.packedOn() == null ? lot.packedOn() : req.packedOn(),
         req.bestBefore() == null ? lot.bestBefore() : req.bestBefore(), batch, barcode, s.repackedBy(), s.mobile(), s.fssai(), mark, s.logo());
   }
 

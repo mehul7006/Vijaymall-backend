@@ -197,4 +197,32 @@ class OrderReturnIT extends IntegrationTestBase {
     String status = jdbc.queryForObject("select status from refund where id = ?::uuid", String.class, id);
     assertThat(status).as("sent again straight away").isEqualTo("ISSUED");
   }
+
+  private long total(Map book, String key) { return ((Number) ((Map) book.get("totals")).get(key)).longValue(); }
+
+  @Test
+  void cashPaidBackForACodOrderIsInTheDayBookAndInTheCashDrawersStatement() {
+    String admin = adminToken();
+    String today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString();
+    String day = "/api/v1/admin/reports/day-book?from=" + today + "&to=" + today;
+    String drawer = jdbc.queryForObject("select id::text from money_account where kind = 'CASH' order by created_at, id limit 1", String.class);
+    String statement = "/api/v1/admin/money-accounts/" + drawer + "/statement?from=" + today + "&to=" + today;
+    Map book0 = get(day, admin).getBody(), cash0 = get(statement, admin).getBody();
+
+    var d = delivered("COD", 3);
+    var back = giveBack(admin, d, 1, true, UUID.randomUUID().toString());
+    long refund = ((Number) back.getBody().get("refundPaise")).longValue();
+    String orderNo = (String) get("/api/v1/orders/" + d.orderId(), d.token()).getBody().get("orderNo");
+
+    Map book1 = get(day, admin).getBody(), cash1 = get(statement, admin).getBody();
+    assertThat(total(book1, "receivedCashPaise") - total(book0, "receivedCashPaise")).isEqualTo(d.total());
+    assertThat(total(book1, "paidCashPaise") - total(book0, "paidCashPaise")).as("the refund leaves the cash").isEqualTo(refund);
+    assertThat((List<Map>) book1.get("payments")).anySatisfy(l -> {
+      assertThat(l.get("ref")).isEqualTo(orderNo);
+      assertThat(l.get("kind")).isEqualTo("ONLINE_REFUND");
+      assertThat(((Number) l.get("cashPaise")).longValue()).isEqualTo(refund);
+    });
+    assertThat(((Number) cash1.get("creditPaise")).longValue() - ((Number) cash0.get("creditPaise")).longValue()).isEqualTo(d.total());
+    assertThat(((Number) cash1.get("debitPaise")).longValue() - ((Number) cash0.get("debitPaise")).longValue()).isEqualTo(refund);
+  }
 }

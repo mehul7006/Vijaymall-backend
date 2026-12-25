@@ -192,8 +192,18 @@ class MoneyAccountIT extends IntegrationTestBase {
     // an old-style payload without any account: cash goes to the drawer, UPI has no default yet
     Map plain = sale(cashier, List.of(Map.of("mode", "CASH", "amountPaise", 12500)), 1);
     assertThat(jdbc.queryForObject("select money_account_id::text from pos_payment where sale_id = ?::uuid", String.class, plain.get("id"))).isEqualTo(drawer);
+    // UPI has no default yet: the money is in the priority bank account and in its statement
+    call(HttpMethod.PUT, "/api/v1/admin/config", admin, Map.of("changes", List.of(Map.of("key", "bank.priorityAccountId", "value", bank.get("id")))), null);
     Map noDefault = sale(cashier, List.of(Map.of("mode", "UPI", "amountPaise", 12500, "reference", "UTR-ND")), 1);
-    assertThat(jdbc.queryForObject("select money_account_id from pos_payment where sale_id = ?::uuid", String.class, noDefault.get("id"))).isNull();
+    assertThat(jdbc.queryForObject("select money_account_id::text from pos_payment where sale_id = ?::uuid", String.class, noDefault.get("id"))).isEqualTo(bank.get("id"));
+    assertThat(get("/api/v1/admin/money-accounts/" + bank.get("id") + "/statement", admin).getBody().get("creditPaise")).isEqualTo(12500);
+    // an entry from before that names no account is moved there when the admin asks, once
+    jdbc.update("update pos_payment set money_account_id = null where sale_id = ?::uuid", noDefault.get("id"));
+    assertThat(((Number) get("/api/v1/admin/money-accounts/untagged", admin).getBody().get("entries")).intValue()).isPositive();
+    assertThat(post("/api/v1/admin/money-accounts/" + upi.get("id") + "/take-untagged", admin, Map.of()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    assertThat(post("/api/v1/admin/money-accounts/" + bank.get("id") + "/take-untagged", admin, Map.of()).getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(get("/api/v1/admin/money-accounts/untagged", admin).getBody()).containsEntry("entries", 0).containsEntry("priorityAccountId", bank.get("id"));
+    assertThat(jdbc.queryForObject("select money_account_id::text from pos_payment where sale_id = ?::uuid", String.class, noDefault.get("id"))).isEqualTo(bank.get("id"));
 
     // defaults come from the settings; a bad id in a setting is ignored
     var set = call(HttpMethod.PUT, "/api/v1/admin/config", admin, Map.of("changes", List.of(Map.of("key", "pos.defaultAccount.UPI", "value", upi.get("id")),
@@ -202,7 +212,7 @@ class MoneyAccountIT extends IntegrationTestBase {
     Map viaDefault = sale(cashier, List.of(Map.of("mode", "UPI", "amountPaise", 12500, "reference", "UTR-D")), 1);
     assertThat(jdbc.queryForObject("select money_account_id::text from pos_payment where sale_id = ?::uuid", String.class, viaDefault.get("id"))).isEqualTo(upi.get("id"));
     Map badDefault = sale(cashier, List.of(Map.of("mode", "CARD", "amountPaise", 12500)), 1);
-    assertThat(jdbc.queryForObject("select money_account_id from pos_payment where sale_id = ?::uuid", String.class, badDefault.get("id"))).isNull();
+    assertThat(jdbc.queryForObject("select money_account_id::text from pos_payment where sale_id = ?::uuid", String.class, badDefault.get("id"))).isEqualTo(bank.get("id"));
 
     // explicit account, reference and terminal id on a split bill
     Map split = sale(cashier, List.of(Map.of("mode", "CARD", "amountPaise", 12500, "reference", "APPR-1", "moneyAccountId", card.get("id"), "terminalId", "T-9"),
@@ -239,12 +249,14 @@ class MoneyAccountIT extends IntegrationTestBase {
         Map.of("items", List.of(Map.of("saleItemId", ((List<Map>) cashBill.get("items")).get(0).get("id"), "qty", 1)), "refundMode", "CASH"), UUID.randomUUID().toString());
     assertThat(jdbc.queryForObject("select money_account_id::text from pos_refund_payment where return_id = ?::uuid", String.class, cashBack.getBody().get("id"))).isEqualTo(drawer);
 
-    // the receipts report shows them per account, with an Unassigned bucket
+    // the receipts report shows them per account; an old entry without one is in the Unassigned bucket
+    jdbc.update("update pos_payment set money_account_id = null where sale_id = ?::uuid", noDefault.get("id"));
     Map report = get("/api/v1/admin/bank-reports/receipts?size=50", admin).getBody();
     List<Map> items = (List<Map>) report.get("items");
     assertThat(items).anySatisfy(r -> assertThat(r).containsEntry("accountName", "Unassigned").containsEntry("moneyAccountId", null));
     assertThat(items).anySatisfy(r -> assertThat(r).containsEntry("moneyAccountId", card.get("id")).containsEntry("method", "CARD"));
     assertThat(get("/api/v1/admin/money-accounts/" + card.get("id") + "/book", admin).getBody().toString()).contains("COUNTER_PAYMENT", "COUNTER_REFUND");
+    call(HttpMethod.PUT, "/api/v1/admin/config", admin, Map.of("changes", List.of(Map.of("key", "bank.priorityAccountId", "value", ""))), null);
   }
 
   // ---------- card terminal ----------

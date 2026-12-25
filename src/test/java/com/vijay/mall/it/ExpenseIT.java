@@ -32,9 +32,57 @@ class ExpenseIT extends IntegrationTestBase {
     return lines.isEmpty() ? ((Number) book.get("openingBalancePaise")).longValue() : ((Number) lines.getLast().get("balancePaise")).longValue();
   }
 
-  @Test void expensesAreAdminOnly() {
-    assertThat(get("/api/v1/admin/expenses", token(CASHIER)).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+  @Test void aCashierSeesAndAddsExpensesButOnlyTheAdminCancels() {
+    assertThat(get("/api/v1/admin/expenses", token(CASHIER)).getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(post("/api/v1/admin/expense-heads", token(CASHIER), Map.of("name", "X")).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    assertThat(post("/api/v1/admin/expenses/" + UUID.randomUUID() + "/cancel", token(CASHIER), Map.of("reason", "x")).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     assertThat(get("/api/v1/admin/expense-heads", null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+  }
+
+  @Test void aCashierNeverSeesOrEntersStaffPayOrAttendance() {
+    String admin = adminToken();
+    String cashier = token(CASHIER);
+    Map cash = newAccount(admin, "CASH");
+    Object salary = post("/api/v1/admin/expense-heads", admin, Map.of("name", uniq("Shop SALARY"))).getBody().get("id");
+    Object wages = post("/api/v1/admin/expense-heads", admin, Map.of("name", uniq("Wages"))).getBody().get("id");
+    Object pagar = post("/api/v1/admin/expense-heads", admin, Map.of("name", uniq("\u0aaa\u0a97\u0abe\u0ab0"))).getBody().get("id");
+    Object tea = post("/api/v1/admin/expense-heads", admin, Map.of("name", uniq("Tea"))).getBody().get("id");
+    Map worker = post("/api/v1/admin/payroll/staff", admin, Map.of("name", uniq("Worker"), "monthlySalaryPaise", 1_000_000, "joinedOn", "2026-01-01")).getBody();
+    Object staffId = worker.containsKey("id") ? worker.get("id") : ((Map) worker.get("staff")).get("id");
+    List<Object> hidden = new java.util.ArrayList<>();
+    for (Object head : List.of(salary, wages, pagar, tea)) {
+      var res = post("/api/v1/admin/expenses", admin, Map.of("headId", head, "amountPaise", 50_000, "moneyAccountId", cash.get("id"), "staffId", staffId));
+      assertThat(res.getStatusCode()).as(String.valueOf(res.getBody())).isEqualTo(HttpStatus.CREATED);
+      hidden.add(res.getBody().get("id"));
+    }
+    // no worker chosen: only the head's name tells it is staff pay
+    hidden.add(post("/api/v1/admin/expenses", admin, Map.of("headId", wages, "amountPaise", 50_000, "moneyAccountId", cash.get("id"))).getBody().get("id"));
+    var own = post("/api/v1/admin/expenses", cashier, Map.of("headId", tea, "amountPaise", 700, "moneyAccountId", cash.get("id")));
+    assertThat(own.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+
+    String list = "/api/v1/admin/expenses?moneyAccountId=" + cash.get("id");
+    assertThat(get(list, admin).getBody()).containsEntry("totalPaise", 250_700);
+    Map seen = get(list, cashier).getBody();
+    assertThat(seen).containsEntry("totalPaise", 700);
+    assertThat((List<Map>) ((Map) seen.get("expenses")).get("items")).extracting(e -> e.get("id")).containsExactly(own.getBody().get("id"));
+    assertThat((List<Map>) seen.get("byHead")).hasSize(1).first().satisfies(h -> assertThat(h).containsEntry("totalPaise", 700));
+    assertThat(get(list + "&headId=" + salary, cashier).getBody()).containsEntry("totalPaise", 0);
+    for (Object id : hidden) assertThat(get("/api/v1/admin/expenses/" + id, cashier).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    assertThat(get("/api/v1/admin/expenses/" + own.getBody().get("id"), cashier).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+    for (Object head : List.of(salary, wages, pagar)) {
+      assertThat(post("/api/v1/admin/expenses", cashier, Map.of("headId", head, "amountPaise", 100, "moneyAccountId", cash.get("id"))).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+    assertThat(post("/api/v1/admin/expenses", cashier, Map.of("headId", tea, "amountPaise", 100, "moneyAccountId", cash.get("id"), "staffId", staffId)).getStatusCode())
+        .isEqualTo(HttpStatus.FORBIDDEN);
+
+    String worked = "/api/v1/admin/payroll/staff";
+    for (String path : List.of(worked, worked + "/" + staffId, worked + "/" + staffId + "/attendance?month=2026-12")) {
+      assertThat(get(path, cashier).getStatusCode()).as(path).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+    for (String path : List.of(worked, worked + "/" + staffId + "/salary", worked + "/" + staffId + "/absences", worked + "/" + staffId + "/present")) {
+      assertThat(post(path, cashier, Map.of()).getStatusCode()).as(path).isEqualTo(HttpStatus.FORBIDDEN);
+    }
   }
 
   @Test void bankExpenseLowersTheBankBalance_cancelPutsItBack() {

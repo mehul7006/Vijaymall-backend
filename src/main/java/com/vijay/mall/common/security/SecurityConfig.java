@@ -13,6 +13,13 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Collectors;
+import com.vijay.mall.identity.infra.StaffRightRepository;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.core.Authentication;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -131,6 +138,17 @@ public class SecurityConfig {
     if (blocked) throw new DisabledException("account blocked");
   }
 
+  private static Set<StaffRight> rightsOf(Jwt jwt, StaffRightRepository rights) {
+    UUID id = parse(jwt.getSubject());
+    if (id == null) return Set.of();
+    try {
+      return rights.of(id);
+    } catch (RuntimeException e) {
+      if (DatabaseBusy.causes(e)) throw new DatabaseBusyAuthenticationException(e);
+      throw e;
+    }
+  }
+
   /** Writes the busy answer: 503 SERVICE_BUSY with Retry-After. */
   static void writeBusy(HttpServletResponse res, JsonMapper om) throws IOException {
     res.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
@@ -146,9 +164,19 @@ public class SecurityConfig {
     om.writeValue(res.getOutputStream(), new ErrorBody(code, msg, MDC.get(TraceIdFilter.KEY), Map.of()));
   }
 
+  /** The admin may do everything; a cashier what the admin ticked for them (see {@link StaffRight}). */
+  private static AuthorizationDecision staffDecision(Authentication who, HttpServletRequest req) {
+    if (who == null || !who.isAuthenticated()) return new AuthorizationDecision(false);
+    Set<String> have = who.getAuthorities().stream().map(GrantedAuthority::getAuthority).collect(Collectors.toSet());
+    if (have.contains("ROLE_ADMIN")) return new AuthorizationDecision(true);
+    if (!have.contains("ROLE_CASHIER")) return new AuthorizationDecision(false);
+    List<StaffRight> rights = Arrays.stream(StaffRight.values()).filter(r -> have.contains(CurrentUser.RIGHT + r.name())).toList();
+    return new AuthorizationDecision(StaffRight.allows(rights, req.getMethod(), req.getRequestURI().substring(req.getContextPath().length())));
+  }
+
   @Bean
   SecurityFilterChain filterChain(HttpSecurity http, JsonMapper om,
-                                  UserRepository users, AppCaches caches,
+                                  UserRepository users, AppCaches caches, StaffRightRepository rights,
                                   @Value("${app.web-dir:}") String webDir) throws Exception {
     boolean servesApp = webDir != null && !webDir.isBlank();
     AuthenticationEntryPoint entry = (req, res, ex) -> {
@@ -161,8 +189,10 @@ public class SecurityConfig {
     JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
     converter.setJwtGrantedAuthoritiesConverter(jwt -> {
       requireNotBlocked(jwt, users, caches);
-      Collection<GrantedAuthority> list =
-          List.<GrantedAuthority>of(new SimpleGrantedAuthority("ROLE_" + jwt.getClaimAsString("role")));
+      String role = jwt.getClaimAsString("role");
+      Collection<GrantedAuthority> list = new ArrayList<>(List.of(new SimpleGrantedAuthority("ROLE_" + role)));
+      // read on every request, so a right the admin takes away is gone at once
+      if ("CASHIER".equals(role)) for (StaffRight r : rightsOf(jwt, rights)) list.add(new SimpleGrantedAuthority(CurrentUser.RIGHT + r.name()));
       return list;
     });
 
@@ -186,17 +216,11 @@ public class SecurityConfig {
             // The web app's own files (app.web-dir, see WebConfig): anything read outside /api is public, only when the app is served here.
             .requestMatchers(req -> servesApp && ("GET".equals(req.getMethod()) || "HEAD".equals(req.getMethod()))
                 && !req.getRequestURI().startsWith("/api/")).permitAll()
-            // Counter staff (CASHIER) work the orders too; everything else under /admin stays admin-only.
-            .requestMatchers("/api/v1/admin/orders", "/api/v1/admin/orders/**").hasAnyRole("ADMIN", "CASHIER")
-            // Flash sales are set up by the shop staff too (admin and cashier).
-            .requestMatchers("/api/v1/admin/flash-sales", "/api/v1/admin/flash-sales/**").hasAnyRole("ADMIN", "CASHIER")
-            // Label printing and store barcodes are counter work too; templates can be read by staff but only changed by the admin.
-            .requestMatchers("/api/v1/admin/labels", "/api/v1/admin/labels/**", "/api/v1/admin/variants/*/barcode/generate").hasAnyRole("ADMIN", "CASHIER")
-            .requestMatchers(HttpMethod.GET, "/api/v1/admin/label-templates", "/api/v1/admin/label-templates/*").hasAnyRole("ADMIN", "CASHIER")
-            // The GST and HSN master is staff-only (admin and cashier); its edits live under /admin/gst-master and stay admin-only.
+            // The GST and HSN master is readable by all staff; its edits live under /admin/gst-master.
             .requestMatchers(HttpMethod.GET, "/api/v1/gst/**").hasAnyRole("ADMIN", "CASHIER")
-            .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
-            .requestMatchers("/api/v1/pos/**").hasAnyRole("CASHIER", "ADMIN")
+            // The back office and the till: the admin, and cashiers as far as their rights go. What no right lists is admin-only.
+            .requestMatchers("/api/v1/admin/**", "/api/v1/pos/**").access((who, ctx) -> staffDecision(who.get(), ctx.getRequest()))
+            .requestMatchers("/api/v1/me/favourite-menu", "/api/v1/me/staff-rights").hasAnyRole("CASHIER", "ADMIN")
             .anyRequest().authenticated())
         .oauth2ResourceServer(o -> o
             .bearerTokenResolver(bearerTokenResolver())

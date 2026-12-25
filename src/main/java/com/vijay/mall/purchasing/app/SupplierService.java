@@ -26,17 +26,23 @@ public class SupplierService {
   /** What the admin types for a supplier. */
   @Schema(name = "SupplierInput")
   public record Input(String name, String gstin, String stateCode, String phone, String address, String email, String pincode,
-                      Integer paymentTermsDays) {}
+                      Integer paymentTermsDays, Boolean unregistered) {
+    /** Without the unregistered tick. */
+    public Input(String name, String gstin, String stateCode, String phone, String address, String email, String pincode, Integer paymentTermsDays) {
+      this(name, gstin, stateCode, phone, address, email, pincode, paymentTermsDays, null);
+    }
+  }
 
   /**
-   * A supplier with what the purchases say about it. {@code balancePaise} (the same figure as {@code totalDuePaise}) is what the shop owes the
-   * supplier, negative when the supplier owes the shop; {@code creditPaise} is the part that can be used on another purchase or refunded.
+   * A supplier with what the purchases say about it. {@code totalDuePaise} is what its bills still need; {@code balancePaise} is what the shop owes
+   * the supplier in all (bills, old balance, less advances), negative when the supplier owes the shop; {@code advancePaise} is what the shop paid in
+   * advance and can still adjust; {@code creditPaise} is the part that can be used on another purchase or refunded.
    */
   @Schema(name = "SupplierView")
   public record View(UUID id, String name, String phone, String gstin, String stateCode, String address, String email, String pincode,
                      int paymentTermsDays, boolean active,
                      Instant createdAt, String lastInvoiceNo, Instant lastPurchaseAt, long purchaseCount, long totalDuePaise,
-                     long balancePaise, long creditPaise) {}
+                     long balancePaise, long creditPaise, boolean unregistered, long advancePaise) {}
 
   private static final Pattern GSTIN = Pattern.compile("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$");
   private static final Pattern PHONE = Pattern.compile("^[0-9+ \\-]{0,20}$");
@@ -57,7 +63,7 @@ public class SupplierService {
   }
 
   /** Checked and cleaned values of a supplier. */
-  private record Clean(String name, String gstin, String state, String phone, String address, String email, String pincode, int terms) {}
+  private record Clean(String name, String gstin, String state, String phone, String address, String email, String pincode, int terms, boolean unregistered) {}
 
   private static String text(String v) { return v == null ? "" : v.strip(); }
 
@@ -104,18 +110,48 @@ public class SupplierService {
     int terms = in.paymentTermsDays() == null ? 0 : in.paymentTermsDays();
     String gstin = cleanGstin(in.gstin());
     return new Clean(name, gstin, cleanState(in.stateCode(), gstin, "stateCode"), cleanPhone(in.phone()), text(in.address()), cleanEmail(in.email()),
-        cleanPincode(in.pincode()), terms);
+        cleanPincode(in.pincode()), terms, Boolean.TRUE.equals(in.unregistered()));
   }
 
   private Supplier build(UUID id, Clean c, boolean active, Instant now) {
-    return new Supplier(id, c.name(), SupplierRepository.key(c.name()), c.gstin(), c.state(), c.phone(), c.address(), c.email(), c.pincode(), c.terms(), active, now, now);
+    return new Supplier(id, c.name(), SupplierRepository.key(c.name()), c.gstin(), c.state(), c.phone(), c.address(), c.email(), c.pincode(), c.terms(), active, now, now, c.unregistered(), 0);
+  }
+
+  private com.vijay.mall.config.RuntimeSettings settings;
+
+  /** Optional (plain unit tests run without it): whether mobile and GST number are compulsory. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setSettings(com.vijay.mall.config.RuntimeSettings settings) { this.settings = settings; }
+
+  private boolean detailsRequired() { return settings != null && settings.getBool(com.vijay.mall.config.Settings.SUPPLIER_DETAILS_REQUIRED); }
+
+  /**
+   * The compulsory details: a 10 digit mobile number and a GSTIN (or the unregistered tick), neither used by another supplier. Returns the
+   * mobile number as 10 digits. Does nothing while {@code supplier.detailsRequired} is off.
+   */
+  private Clean complete(UUID self, Clean c) {
+    if (!detailsRequired()) return c;
+    if (c.name().isEmpty()) throw ApiException.validation("name", "enter the supplier's name");
+    String mobile = com.vijay.mall.identity.domain.MobileNumbers.normalize(c.phone())
+        .orElseThrow(() -> ApiException.validation("phone", "enter a 10 digit mobile number"));
+    if (c.gstin().isEmpty() && !c.unregistered()) throw ApiException.validation("gstin", "enter the GST number, or tick Unregistered supplier");
+    if (!c.gstin().isEmpty() && c.unregistered()) throw ApiException.validation("gstin", "an unregistered supplier has no GST number");
+    repo.samePhone(self, mobile).ifPresent(o -> { throw taken("SUPPLIER_MOBILE_EXISTS", "phone", "mobile number", o); });
+    if (!c.gstin().isEmpty()) repo.sameGstin(self, c.gstin()).ifPresent(o -> { throw taken("SUPPLIER_GSTIN_EXISTS", "gstin", "GST number", o); });
+    return new Clean(c.name(), c.gstin(), c.state(), mobile, c.address(), c.email(), c.pincode(), c.terms(), c.unregistered());
+  }
+
+  private static ApiException taken(String code, String field, String what, Supplier other) {
+    return ApiException.conflict(code, "This " + what + " is already used by " + other.name(),
+        Map.of("supplierId", other.id(), "fields", Map.of(field, "already used by " + other.name())));
   }
 
   /** Adds a supplier. Fails with 409 {@code SUPPLIER_EXISTS} (naming the existing id) when the name is already used. */
   @Transactional
   public View create(UUID actor, Input in) {
-    Clean c = clean(in);
-    Supplier s = build(UUID.randomUUID(), c, true, clock.instant());
+    UUID id = UUID.randomUUID();
+    Clean c = complete(id, clean(in));
+    Supplier s = build(id, c, true, clock.instant());
     if (!repo.insertIfAbsent(s)) throw exists(repo.findByKey(s.nameKey()).orElseThrow().id());
     audit.log(actor, "SUPPLIER_CREATE", "supplier", s.id(), s.name());
     return get(s.id());
@@ -130,7 +166,12 @@ public class SupplierService {
   @Transactional
   public View update(UUID actor, UUID id, Input in) {
     Supplier before = repo.find(id).orElseThrow(() -> ApiException.notFound("Supplier"));
-    Clean c = clean(in);
+    // an app that does not know the tick yet keeps it as it is
+    Clean raw = clean(in);
+    if (in.unregistered() == null && raw.gstin().isEmpty() && before.unregistered()) {
+      raw = new Clean(raw.name(), raw.gstin(), raw.state(), raw.phone(), raw.address(), raw.email(), raw.pincode(), raw.terms(), true);
+    }
+    Clean c = complete(id, raw);
     Supplier next = build(id, c, before.active(), before.createdAt());
     repo.findByKey(next.nameKey()).filter(o -> !o.id().equals(id)).ifPresent(o -> { throw exists(o.id()); });
     repo.update(next, clock.instant());
@@ -166,7 +207,7 @@ public class SupplierService {
     return suppliers.stream().map(s -> {
       Stats t = stats.get(s.id());
       return new View(s.id(), s.name(), s.phone(), s.gstin(), s.stateCode(), s.address(), s.email(), s.pincode(), s.paymentTermsDays(), s.active(), s.createdAt(),
-          t.lastInvoiceNo(), t.lastPurchaseAt(), t.purchaseCount(), t.totalDuePaise(), t.totalDuePaise(), t.creditPaise());
+          t.lastInvoiceNo(), t.lastPurchaseAt(), t.purchaseCount(), t.totalDuePaise(), t.totalDuePaise() + s.accountPaise(), t.creditPaise(), s.unregistered(), Math.max(0, -s.accountPaise()));
     }).toList();
   }
 
@@ -195,6 +236,15 @@ public class SupplierService {
     }
     if (!s.active()) throw ApiException.validation(supplierId != null ? "supplierId" : "supplierName", "this supplier is switched off");
     repo.fillMissing(s.id(), cleanPhone, cleanGstin, cleanState, now);
-    return repo.find(s.id()).orElseThrow();
+    Supplier full = repo.find(s.id()).orElseThrow();
+    if (detailsRequired()) {
+      try {
+        complete(full.id(), new Clean(full.name(), full.gstin(), full.stateCode(), full.phone(), full.address(), full.email(), full.pincode(),
+            full.paymentTermsDays(), full.unregistered() && full.gstin().isEmpty()));
+      } catch (ApiException e) {
+        throw ApiException.unprocessable("SUPPLIER_DETAILS_NEEDED", full.name() + ": " + e.getMessage(), Map.of("supplierId", full.id()));
+      }
+    }
+    return full;
   }
 }

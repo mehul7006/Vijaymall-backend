@@ -3,6 +3,7 @@ package com.vijay.mall.purchasing.api;
 import com.vijay.mall.common.Page;
 import com.vijay.mall.common.idem.AdminOps;
 import com.vijay.mall.common.security.CurrentUser;
+import com.vijay.mall.common.security.StaffRight;
 import com.vijay.mall.purchasing.app.PurchaseAttachmentService;
 import com.vijay.mall.purchasing.app.PurchaseEditService;
 import com.vijay.mall.purchasing.app.PurchaseReturnService;
@@ -16,6 +17,8 @@ import jakarta.validation.constraints.Size;
 import com.vijay.mall.purchasing.domain.Rounding;
 import java.time.LocalDate;
 import java.io.IOException;
+import java.util.Set;
+import com.vijay.mall.common.error.ApiException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -76,6 +79,10 @@ public class PurchasingController {
   @PostMapping("/purchases")
   @ResponseStatus(HttpStatus.CREATED)
   public PurchaseView receive(@RequestHeader("Idempotency-Key") String key, @Valid @RequestBody PurchaseService.Input b) {
+    boolean pays = b.paidPaise() != null && b.paidPaise() > 0 || b.paymentStatus() != null && !Set.of("", "PENDING").contains(b.paymentStatus().strip().toUpperCase(Locale.ROOT));
+    if (pays && !CurrentUser.can(StaffRight.PAY_MONEY)) {
+      throw new ApiException(HttpStatus.FORBIDDEN, "ADMIN_ONLY", "You do not have the right to pay out money. Save the bill as Pay later.", Map.of());
+    }
     return purchases.receive(CurrentUser.id(), key, b);
   }
 

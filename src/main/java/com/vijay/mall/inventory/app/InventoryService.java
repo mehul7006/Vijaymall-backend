@@ -408,6 +408,14 @@ public class InventoryService {
     return lots == null ? Optional.empty() : lots.info(productId, pricePaise, mrpPaise);
   }
 
+  /** One stock lot, with or without stock left. */
+  public Optional<Lot> lot(UUID lotId) { return lots == null ? Optional.empty() : lots.find(lotId); }
+
+  /** Keeps the product's present price on its lots that have none of their own (see {@link LotService#keepPrice}). */
+  public void keepLotPrices(UUID productId, long pricePaise, long mrpPaise) {
+    if (lots != null) lots.keepPrice(productId, pricePaise, mrpPaise);
+  }
+
   /** The lots with stock (in the order they are sold) of the lot-priced products among these; other products are absent. */
   public Map<UUID, List<Lot>> pricedLots(Collection<UUID> productIds) {
     return lots == null ? Map.of() : lots.pricedLots(productIds);

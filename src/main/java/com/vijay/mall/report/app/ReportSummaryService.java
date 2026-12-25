@@ -137,8 +137,8 @@ public class ReportSummaryService {
     long onlineRefunds = scalar("SELECT COALESCE(SUM(refund_paise), 0) FROM order_return WHERE created_at >= :f AND created_at < :t", f, t);
     long coins = scalar("SELECT COALESCE(SUM(coins), 0) FROM coin_ledger WHERE kind = 'EARN' AND created_at >= :f AND created_at < :t", f, t);
     return new Summary(r.from(), r.to(), onSales + posSales, onOrders + posBills, onSales, onOrders, posSales, posBills,
-        refunds, coins, days, topProducts(f, t), creditSum("SALE", true, f, t), creditSum("PAYMENT", false, f, t),
-        ((Number) em.createNativeQuery("SELECT COALESCE(SUM(balance_paise), 0) FROM credit_account").getSingleResult()).longValue(), onlineRefunds);
+        refunds, coins, days, topProducts(f, t), creditSum("SALE", true, f, t), creditSum("PAYMENT", false, f, t) + creditSum("RECEIVED", false, f, t),
+        ((Number) em.createNativeQuery("SELECT COALESCE(SUM(GREATEST(balance_paise, 0)), 0) FROM credit_account").getSingleResult()).longValue(), onlineRefunds);
   }
 
   @SuppressWarnings("unchecked")

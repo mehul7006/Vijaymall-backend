@@ -534,12 +534,14 @@ class PurchasingV2IT extends IntegrationTestBase {
   }
 
   @Test
-  void onlyTheAdminMayUseThePurchaseEndpoints() {
+  void aCashierSeesPurchasesAndPaysDuesButSeesNoReports() {
     String cashier = token("cashier@vijaysupermall.local");
-    for (String url : List.of("/api/v1/admin/suppliers", P + "/payables", "/api/v1/admin/purchase-returns", "/api/v1/admin/reports/purchases/ageing")) {
-      assertThat(get(url, cashier).getStatusCode()).as(url).isEqualTo(HttpStatus.FORBIDDEN);
+    for (String url : List.of("/api/v1/admin/suppliers", P + "/payables", "/api/v1/admin/purchase-returns")) {
+      assertThat(get(url, cashier).getStatusCode()).as(url).isEqualTo(HttpStatus.OK);
+      assertThat(get(url, token(freshEmail())).getStatusCode()).as(url).isEqualTo(HttpStatus.FORBIDDEN);
     }
-    assertThat(post(P + "/" + UUID.randomUUID() + "/payments", cashier, Map.of("amountPaise", 1, "mode", "CASH")).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    assertThat(get("/api/v1/admin/reports/purchases/ageing", cashier).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    assertThat(post(P + "/" + UUID.randomUUID() + "/payments", cashier, Map.of("amountPaise", 1, "mode", "CASH")).getStatusCode()).as("allowed, no such bill").isNotEqualTo(HttpStatus.FORBIDDEN);
   }
 
   /*

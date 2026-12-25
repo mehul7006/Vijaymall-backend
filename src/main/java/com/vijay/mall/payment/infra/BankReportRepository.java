@@ -258,11 +258,20 @@ public class BankReportRepository {
         + "from credit_payment_line l join credit_payment cl on cl.id = l.payment_id where l.money_account_id = :id and " + timeFilter.apply("cl.created_at")
         + " union all select p.paid_at, 'PAYMENT', 'OUT', p.amount_paise, 'SUPPLIER_PAYMENT', p.id::text, 'Supplier ' || pu.supplier_name || ' ' || p.mode "
         + "|| case when p.reference = '' then '' else ' ' || p.reference end from purchase_payment p join purchase pu on pu.id = p.purchase_id "
-        + "where p.money_account_id = :id and p.mode <> 'CREDIT_NOTE' and p.reference <> 'LEGACY' and " + timeFilter.apply("p.paid_at")
+        + "where p.money_account_id = :id and p.mode not in ('CREDIT_NOTE', 'ADVANCE') and p.reference <> 'LEGACY' and " + timeFilter.apply("p.paid_at")
         + " union all select f.received_at, 'RECEIPT', 'IN', f.amount_paise, 'SUPPLIER_REFUND', f.id::text, 'Supplier refund ' || f.mode "
         + "|| case when f.reference = '' then '' else ' ' || f.reference end from supplier_refund f where f.money_account_id = :id and " + timeFilter.apply("f.received_at")
+        + " union all select v.at, case when v.reversal_of is not null then 'REVERSAL' when v.direction = 'IN' then 'RECEIPT' else 'PAYMENT' end, v.direction, v.amount_paise, "
+        + "'PARTY_VOUCHER', v.id::text, " + VOUCHER_TEXT + " from " + VOUCHERS + " where v.money_account_id = :id and " + timeFilter.apply("v.at")
         + " union all select e.at, 'ENTRY', e.direction, e.amount_paise, coalesce(e.source_type, 'MANUAL'), e.id::text, " + ENTRY_TEXT + " from money_account_entry e "
         + "where e.money_account_id = :id and " + timeFilter.apply("e.at")
+        // cash on delivery and the cash paid back for its returns name no account: they belong to the main cash drawer, as in the day book
+        + " union all select d.at, 'RECEIPT', 'IN', o.total_paise, 'COD_ORDER', o.id::text, 'Cash on delivery ' || o.order_no from orders o "
+        + "join (select order_id, min(created_at) at from order_status_history where to_status in ('DELIVERED', 'PICKED_UP') group by order_id) d "
+        + "on d.order_id = o.id where " + MAIN_CASH + " and o.payment_method = 'COD' and o.total_paise > 0 and " + timeFilter.apply("d.at")
+        + " union all select rt.created_at, 'REFUND', 'OUT', rt.refund_paise, 'ORDER_RETURN', rt.id::text, 'Cash refund ' || o.order_no "
+        + "from order_return rt join orders o on o.id = rt.order_id where " + MAIN_CASH + " and rt.refund_mode = 'CASH' and rt.refund_paise > 0 and "
+        + timeFilter.apply("rt.created_at")
         // a UPI QR or card machine paid straight into this bank: its money shows here as it comes in ...
         + " union all select r.at, case when r.dir = 'IN' then 'RECEIPT' else 'REFUND' end, r.dir, r.amt, r.src, r.sid || ':bank', r.descr || ' (' || a.name || ')' "
         + "from (" + feederMoves(timeFilter) + ") r join money_account a on a.id = r.acc where a.settles_to_account_id = :id and a.direct_to_bank"
@@ -272,12 +281,21 @@ public class BankReportRepository {
         + "join money_account b on b.id = a.settles_to_account_id where r.acc = :id and a.direct_to_bank";
   }
 
+  /** True for the shop's first cash account (switched off or not, so past days never move to another account). */
+  private static final String MAIN_CASH = ":id = (select id from money_account where kind = 'CASH' order by created_at, id limit 1)";
+
   /** How a hand-entered movement reads: its category, then the note. */
   private static final String ENTRY_TEXT = "case coalesce(e.category, '') when 'BANK_CHARGE' then 'Bank charges' when 'INTEREST' then 'Interest received' "
       + "when 'OWNER_IN' then 'Owner added money' when 'OWNER_OUT' then 'Owner took money' when 'LOAN_IN' then 'Loan received' "
       + "when 'LOAN_OUT' then 'Loan repaid' when 'TRANSFER_IN' then 'Transfer in' when 'TRANSFER_OUT' then 'Transfer out' "
       + "when 'OPENING' then 'Opening balance' when 'BALANCE_CORRECTION' then 'Balance correction' when 'OTHER_IN' then 'Other income' "
       + "when 'OTHER_OUT' then 'Other payment' else '' end || case when e.category is null or e.note = '' then e.note else ' - ' || e.note end";
+
+  private static final String VOUCHERS = "party_voucher v left join users vu on vu.id = v.customer_id left join supplier vs on vs.id = v.supplier_id";
+
+  /** How a receipt or payment voucher reads. */
+  private static final String VOUCHER_TEXT = "case when v.reversal_of is not null then 'Cancelled ' when v.direction = 'IN' then 'Received from ' else 'Paid to ' end "
+      + "|| coalesce(vs.name, nullif(vu.name, ''), 'Customer') || ' ' || v.voucher_no || ' ' || v.mode || case when v.reference = '' then '' else ' ' || v.reference end";
 
   /** Money taken and paid back on any account (with {@code acc}): online and counter payments, udhar repayments and refunds. */
   private static String feederMoves(UnaryOperator<String> timeFilter) {
@@ -287,6 +305,8 @@ public class BankReportRepository {
         + "from pos_payment pp join pos_sale s on s.id = pp.sale_id where " + timeFilter.apply("s.created_at")
         + " union all select cl.created_at, 'IN', l.amount_paise, 'CREDIT_REPAYMENT', l.id::text, 'Credit repayment ' || cl.receipt_no || ' ' || l.mode, l.money_account_id "
         + "from credit_payment_line l join credit_payment cl on cl.id = l.payment_id where " + timeFilter.apply("cl.created_at")
+        + " union all select v.at, v.direction, v.amount_paise, 'PARTY_VOUCHER', v.id::text, " + VOUCHER_TEXT + ", v.money_account_id from " + VOUCHERS + " where "
+        + timeFilter.apply("v.at")
         + " union all select r.created_at, 'OUT', r.amount_paise, 'ONLINE_REFUND', r.id::text, 'Online refund', r.money_account_id from refund r "
         + "where r.status <> 'FAILED' and " + timeFilter.apply("r.created_at")
         + " union all select rt.created_at, 'OUT', x.amount_paise, 'COUNTER_REFUND', x.id::text, 'Counter refund ' || rt.credit_note_no, x.money_account_id "

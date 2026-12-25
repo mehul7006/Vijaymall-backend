@@ -73,6 +73,9 @@ public class AccountDeletionService {
     if (owed > 0) {
       throw ApiException.conflict("ACCOUNT_HAS_DUES", "Clear your credit balance at the shop first", Map.of("owedPaise", owed));
     }
+    if (owed < 0) {
+      throw ApiException.conflict("ACCOUNT_HAS_ADVANCE", "The shop holds your advance: take it back or use it first", Map.of("advancePaise", -owed));
+    }
     var now = clock.instant();
     addresses.deleteAll(userId);
     devices.deleteAll(userId);

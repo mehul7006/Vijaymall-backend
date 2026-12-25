@@ -44,10 +44,16 @@ public class CreditService {
 
   /**
    * limitPaise 0 means credit is not enabled for this customer.
+   * @param advancePaise money of the customer the shop holds that can pay a bill (mode ADVANCE)
    * @param blocked whether the customer's account is blocked; a blocked customer cannot be given credit whatever the limit
    */
   public record AccountView(UUID customerId, String name, String mobile, long balancePaise, long limitPaise,
-                            long availablePaise, boolean blocked) {}
+                            long availablePaise, boolean blocked, long advancePaise) {
+    /** An account with no advance. */
+    public AccountView(UUID customerId, String name, String mobile, long balancePaise, long limitPaise, long availablePaise, boolean blocked) {
+      this(customerId, name, mobile, balancePaise, limitPaise, availablePaise, blocked, 0);
+    }
+  }
 
   /**
    * A customer in the till's credit picker. The mobile number is masked ({@code 98XXXXXX10}); the full number is only given by the
@@ -166,14 +172,42 @@ public class CreditService {
 
   private AccountView view(User u, CreditRepository.Account a) {
     return new AccountView(u.id(), u.name(), u.mobile(), a.balancePaise(), a.limitPaise(),
-        CreditMath.available(a.limitPaise(), a.balancePaise()), users.isBlocked(u.id()));
+        CreditMath.available(a.limitPaise(), a.balancePaise()), users.isBlocked(u.id()), advance(a));
   }
+
+  /** The customer's money the shop holds: what the account is better than the bills still pending on it. */
+  private long advance(CreditRepository.Account a) { return Math.max(0, credit.pendingTotal(a.userId()) - a.balancePaise()); }
 
   private static String mobileOf(String raw) {
     return MobileNumbers.normalize(raw).orElseThrow(() -> ApiException.validation("mobile", "enter a 10 digit mobile number"));
   }
 
   // ---------- credit on a bill ----------
+  /**
+   * Pays part or all of a bill with the customer's advance. The money was counted when the advance was received, so it is not counted again.
+   *
+   * @throws ApiException 422 {@code ADVANCE_EXCEEDS_AVAILABLE} when the customer has less advance
+   */
+  public void useAdvance(UUID customerId, long amountPaise, UUID saleId, String invoiceNo, UUID cashierId, Instant now) {
+    long have = advance(credit.lock(customerId, now));
+    if (amountPaise > have) {
+      throw ApiException.unprocessable("ADVANCE_EXCEEDS_AVAILABLE", "The customer's advance is only Rs " + Money.plain(have),
+          Map.of("availablePaise", have, "requestedPaise", amountPaise));
+    }
+    credit.append(customerId, "ADVANCE_USED", amountPaise, invoiceNo, saleId, null, null, "", cashierId, now);
+    changed(customerId, "ADVANCE_USED", amountPaise);
+  }
+
+  /** Keeps the refund of returned goods on the customer's account as an advance instead of paying it out. */
+  public void keepRefund(UUID customerId, UUID saleId, UUID returnId, String creditNoteNo, long amountPaise, UUID cashierId, Instant now) {
+    credit.lock(customerId, now);
+    credit.append(customerId, "RETURN_ADVANCE", -amountPaise, creditNoteNo, saleId, returnId, null, "", cashierId, now);
+    changed(customerId, "RETURN_ADVANCE", -amountPaise);
+  }
+
+  /** Tells open screens that a voucher moved this customer's balance. */
+  public void voucherMoved(UUID customerId, String kind, long delta) { changed(customerId, kind, delta); }
+
   /**
    * Puts part or all of a bill on the customer's account.
    *
@@ -197,6 +231,7 @@ public class CreditService {
               "availablePaise", CreditMath.available(a.limitPaise(), a.balancePaise()), "requestedPaise", amountPaise));
     }
     credit.append(customerId, "SALE", amountPaise, invoiceNo, saleId, null, null, "", cashierId, now);
+    credit.addPending(saleId, amountPaise);
     changed(customerId, "SALE", amountPaise);
   }
 
@@ -223,6 +258,7 @@ public class CreditService {
    */
   public void recordReturn(UUID customerId, UUID saleId, UUID returnId, String creditNoteNo, long amountPaise,
                            UUID cashierId, Instant now) {
+    credit.settle(customerId, credit.lock(customerId, now).balancePaise(), saleId, amountPaise);
     credit.append(customerId, "RETURN", -amountPaise, creditNoteNo, saleId, returnId, null, "", cashierId, now);
     changed(customerId, "RETURN", -amountPaise);
   }
@@ -247,7 +283,7 @@ public class CreditService {
     List<CreditRepository.Line> parts = PayModes.normalize(payments, false, "payments").stream().map(p -> {
       if (p.amountPaise() <= 0) throw ApiException.validation("payments", "payment amounts must be positive");
       return new CreditRepository.Line(p.mode(), p.amountPaise(), p.reference(),
-          accounts == null ? p.moneyAccountId() : accounts.counterAccount(p.mode(), p.moneyAccountId(), "payments", false));
+          accounts == null ? p.moneyAccountId() : accounts.receiptAccount(p.mode(), p.moneyAccountId(), "payments", false));
     }).toList();
     long total = parts.stream().mapToLong(CreditRepository.Line::amountPaise).sum();
     String text = noteOf(note);
@@ -255,12 +291,13 @@ public class CreditService {
     Instant now = clock.instant();
     CreditRepository.Account a = credit.lock(u.id(), now);
     if (total > a.balancePaise()) {
-      throw ApiException.unprocessable("CREDIT_OVERPAYMENT", "The customer owes only Rs " + Money.plain(a.balancePaise()),
+      throw ApiException.unprocessable("CREDIT_OVERPAYMENT", "The customer owes only Rs " + Money.plain(Math.max(0, a.balancePaise())),
           Map.of("balancePaise", a.balancePaise(), "paidPaise", total));
     }
     String fy = InvoiceNumbers.financialYear(now);
     String receiptNo = InvoiceNumbers.format(shop.get().invoicePrefix() + "-CR", fy, counters.next("CREDIT_RECEIPT", fy));
     UUID id = credit.insertRepayment(UUID.randomUUID(), receiptNo, idemKey, u.id(), cashierId, total, text, now, parts);
+    credit.settle(u.id(), a.balancePaise(), null, total);
     credit.append(u.id(), "PAYMENT", -total, receiptNo, null, null, id, text, cashierId, now);
     changed(u.id(), "PAYMENT", -total);
     audit.log(cashierId, "CREDIT_PAYMENT", "credit_payment", id, receiptNo + " amount=" + total);
@@ -332,11 +369,12 @@ public class CreditService {
     users.findById(customerId).orElseThrow(() -> ApiException.notFound("Customer"));
     Instant now = clock.instant();
     CreditRepository.Account a = credit.lock(customerId, now);
-    if (a.balancePaise() + deltaPaise < 0) {
-      throw ApiException.unprocessable("CREDIT_ADJUST_TOO_LARGE", "More than the customer owes (Rs " + Money.plain(a.balancePaise()) + ")",
+    if (deltaPaise < 0 && a.balancePaise() + deltaPaise < 0) {
+      throw ApiException.unprocessable("CREDIT_ADJUST_TOO_LARGE", "More than the customer owes (Rs " + Money.plain(Math.max(0, a.balancePaise())) + ")",
           Map.of("balancePaise", a.balancePaise()));
     }
     String text = noteOf(note);
+    if (deltaPaise < 0) credit.settle(customerId, a.balancePaise(), null, -deltaPaise);
     credit.append(customerId, "ADJUST", deltaPaise, null, null, null, null, text, actor, now);
     changed(customerId, "ADJUST", deltaPaise);
     audit.log(actor, "CREDIT_ADJUST", "credit_account", customerId, "delta=" + deltaPaise + " " + text);

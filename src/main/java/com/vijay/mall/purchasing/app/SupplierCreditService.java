@@ -43,6 +43,9 @@ public class SupplierCreditService {
   /** Payment mode of a payment made with the credit of a debit note. */
   public static final String CREDIT_NOTE = "CREDIT_NOTE";
 
+  /** Payment mode of a bill adjusted against an advance; the money was counted when the advance was paid. */
+  public static final String ADVANCE = "ADVANCE";
+
   /** A refund received from a supplier. {@code receivedAt} defaults to now; {@code moneyAccountId} is stored but not validated yet. */
   @Schema(name = "SupplierRefundInput")
   public record RefundInput(@Min(1) long amountPaise, @NotNull @Size(max = 20) String mode, @Size(max = 80) String reference, Instant receivedAt,
@@ -253,6 +256,43 @@ public class SupplierCreditService {
     purchaseRepo.addPaid(purchaseId, amount);
     repo.linkNote(payment.id(), note.id());
     audit.log(actor, "PURCHASE_CREDIT_USE", "purchase", purchaseId, CREDIT_NOTE + " " + amount + " " + note.noteNo());
+  }
+
+  /**
+   * Adjusts {@code amount} of the supplier's account (an advance, or the voucher being recorded) against a bill, inside the caller's transaction.
+   * The supplier must be locked and the caller has checked the amount. No money moves here.
+   */
+  public void adjust(UUID actor, UUID supplierId, UUID purchaseId, long amount, UUID voucherId, String reference, Instant now) {
+    var payment = new PurchaseRepository.Payment(UUID.randomUUID(), purchaseId, amount, ADVANCE, reference, "", null, now, actor, now);
+    purchaseRepo.insertPayment(payment);
+    purchaseRepo.addPaid(purchaseId, amount);
+    if (voucherId != null) repo.linkVoucher(payment.id(), voucherId);
+    repo.moveAccount(supplierId, "ADVANCE_USED", amount, voucherId, purchaseId, "", actor, now);
+  }
+
+  /** Pays {@code amount} of a purchase being recorded with the advance paid earlier; 422 {@code ADVANCE_EXCEEDS_AVAILABLE} above it. */
+  void useAdvanceInTx(UUID actor, UUID supplierId, UUID purchaseId, long amount) {
+    repo.lockSupplier(supplierId);
+    long have = Math.max(0, -repo.account(supplierId));
+    if (amount > have) {
+      throw ApiException.unprocessable("ADVANCE_EXCEEDS_AVAILABLE", "The supplier holds less advance than asked",
+          Map.of("fields", Map.of("useAdvancePaise", "at most " + have), "availablePaise", have));
+    }
+    adjust(actor, supplierId, purchaseId, amount, null, "Advance", clock.instant());
+  }
+
+  /** The supplier pays money back: it leaves the supplier's advance first, then the credit on its bills; the rest is owed to the supplier. */
+  public void takeBack(UUID actor, UUID supplierId, long amount, UUID voucherId, Instant now) {
+    long left = amount - Math.min(amount, Math.max(0, -repo.account(supplierId)));
+    long fromBills = 0;
+    for (Due d : repo.lockCreditPurchases(supplierId)) {
+      if (left == 0) break;
+      long take = Math.min(left, -d.duePaise());
+      useCredit(d.id(), take);
+      fromBills += take;
+      left -= take;
+    }
+    repo.moveAccount(supplierId, "VOUCHER", amount - fromBills, voucherId, null, "", actor, now);
   }
 
   /**

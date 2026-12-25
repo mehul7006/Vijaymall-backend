@@ -34,8 +34,19 @@ public class ExpenseRepository {
     }
   }
 
-  /** List filter; every part optional. {@code from} is included, {@code to} is not. */
-  public record Filter(UUID headId, UUID accountId, Instant from, Instant to, boolean includeVoided) {}
+  /**
+   * List filter; every part optional. {@code from} is included, {@code to} is not. {@code hideStaffPay} leaves out salaries (see
+   * {@link #STAFF_PAY_WORDS}) and anything paid to a worker, also from the totals.
+   */
+  public record Filter(UUID headId, UUID accountId, Instant from, Instant to, boolean includeVoided, boolean hideStaffPay) {
+    /** A filter that shows staff pay. */
+    public Filter(UUID headId, UUID accountId, Instant from, Instant to, boolean includeVoided) {
+      this(headId, accountId, from, to, includeVoided, false);
+    }
+  }
+
+  /** A head with one of these words in its name (any case) is staff pay; a regular expression for both Java and PostgreSQL. */
+  public static final String STAFF_PAY_WORDS = "salary|salaries|wage|payroll|પગાર";
 
   /** What one head cost in a range. */
   public record HeadTotal(UUID headId, String headName, long totalPaise, long count) {}
@@ -45,7 +56,8 @@ public class ExpenseRepository {
       + "from expense e join expense_head h on h.id = e.head_id join money_account a on a.id = e.money_account_id "
       + "left join payroll_staff s on s.id = e.staff_id ";
   private static final String RANGE = "(cast(:a as uuid) is null or e.money_account_id = :a) and (cast(:f as timestamptz) is null or e.paid_at >= :f) "
-      + "and (cast(:t as timestamptz) is null or e.paid_at < :t)";
+      + "and (cast(:t as timestamptz) is null or e.paid_at < :t) "
+      + "and (not :s or (e.staff_id is null and not exists (select 1 from expense_head sh where sh.id = e.head_id and sh.name ~* '" + STAFF_PAY_WORDS + "')))";
   private static final String WHERE = "where (cast(:h as uuid) is null or e.head_id = :h) and " + RANGE + " and (:v or e.voided_at is null) ";
 
   private final JdbcClient jdbc;
@@ -127,24 +139,24 @@ public class ExpenseRepository {
   /** Expenses, newest first. */
   public Page<Expense> page(Filter f, int page, int size) {
     List<Expense> rows = jdbc.sql(SELECT + WHERE + "order by e.paid_at desc, e.id limit :n offset :o").param("h", f.headId()).param("a", f.accountId())
-        .param("f", ts(f.from())).param("t", ts(f.to())).param("v", f.includeVoided()).param("n", size + 1).param("o", (long) page * size)
+        .param("f", ts(f.from())).param("t", ts(f.to())).param("v", f.includeVoided()).param("s", f.hideStaffPay()).param("n", size + 1).param("o", (long) page * size)
         .query(this::row).list();
     return BoundedCount.assemble(rows, page, size, () -> jdbc.sql("select count(*) from (select 1 from expense e " + WHERE + " limit "
         + (BoundedCount.CAP + 1) + ") c").param("h", f.headId()).param("a", f.accountId()).param("f", ts(f.from())).param("t", ts(f.to()))
-        .param("v", f.includeVoided()).query(Long.class).single());
+        .param("v", f.includeVoided()).param("s", f.hideStaffPay()).query(Long.class).single());
   }
 
   /** Total of the live (not cancelled) expenses that match the filter. */
   public long total(Filter f) {
     return jdbc.sql("select coalesce(sum(e.amount_paise), 0) from expense e where e.voided_at is null and (cast(:h as uuid) is null or e.head_id = :h) and "
-        + RANGE).param("h", f.headId()).param("a", f.accountId()).param("f", ts(f.from())).param("t", ts(f.to())).query(Long.class).single();
+        + RANGE).param("h", f.headId()).param("a", f.accountId()).param("f", ts(f.from())).param("t", ts(f.to())).param("s", f.hideStaffPay()).query(Long.class).single();
   }
 
   /** Total of live expenses per head for the filter (its head is ignored), biggest first. */
   public List<HeadTotal> totalsByHead(Filter f) {
     return jdbc.sql("select h.id, h.name, coalesce(sum(e.amount_paise), 0) total, count(*) n from expense e join expense_head h on h.id = e.head_id "
         + "where e.voided_at is null and " + RANGE + " group by h.id, h.name order by total desc, h.name")
-        .param("a", f.accountId()).param("f", ts(f.from())).param("t", ts(f.to()))
+        .param("a", f.accountId()).param("f", ts(f.from())).param("t", ts(f.to())).param("s", f.hideStaffPay())
         .query((rs, i) -> new HeadTotal(rs.getObject("id", UUID.class), rs.getString("name"), rs.getLong("total"), rs.getLong("n"))).list();
   }
 }

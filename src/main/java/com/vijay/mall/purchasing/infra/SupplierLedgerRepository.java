@@ -18,7 +18,7 @@ import org.springframework.stereotype.Repository;
 /**
  * The money side of a supplier: the statement (every purchase, payment, debit note, credit use and refund in date order with a running
  * balance), the credit the supplier owes the shop, and the refunds. A balance is what the shop owes the supplier; negative means the
- * supplier owes the shop. The balance is always the sum of {@code purchase.due_paise}.
+ * supplier owes the shop. The balance is always the sum of {@code purchase.due_paise} plus {@code supplier.account_paise} (old balances and advances).
  */
 @Repository
 public class SupplierLedgerRepository {
@@ -57,7 +57,7 @@ public class SupplierLedgerRepository {
       from purchase p where p.supplier_id = :s
       union all
       select (pp.paid_at at time zone '%1$s')::date, pp.paid_at, 'PAYMENT', pp.id, pp.purchase_id, p.invoice_no, pp.mode, pp.reference, -pp.amount_paise, 2
-      from purchase_payment pp join purchase p on p.id = pp.purchase_id where p.supplier_id = :s
+      from purchase_payment pp join purchase p on p.id = pp.purchase_id where p.supplier_id = :s and pp.mode <> 'ADVANCE'
       union all
       select (pp.paid_at at time zone '%1$s')::date, pp.paid_at, 'CREDIT_USED', pp.id, pp.purchase_id, p.invoice_no, pp.mode, pp.reference, pp.amount_paise, 3
       from purchase_payment pp join purchase p on p.id = pp.purchase_id where p.supplier_id = :s and pp.mode = 'CREDIT_NOTE'
@@ -66,7 +66,15 @@ public class SupplierLedgerRepository {
       from purchase_return r join purchase p on p.id = r.purchase_id where p.supplier_id = :s
       union all
       select (f.received_at at time zone '%1$s')::date, f.received_at, 'SUPPLIER_REFUND', f.id, null::uuid, '', f.mode, f.reference, f.amount_paise, 5
-      from supplier_refund f where f.supplier_id = :s""".formatted(ZONE);
+      from supplier_refund f where f.supplier_id = :s
+      union all
+      select (v.at at time zone '%1$s')::date, v.at,
+        case when v.reversal_of is not null then 'REVERSAL' when v.direction = 'OUT' then 'PAYMENT_VOUCHER' else 'RECEIPT_VOUCHER' end,
+        v.id, null::uuid, '', v.mode, v.voucher_no, case when v.direction = 'OUT' then -v.amount_paise else v.amount_paise end, 6
+      from party_voucher v where v.supplier_id = :s
+      union all
+      select (a.created_at at time zone '%1$s')::date, a.created_at, a.kind, a.id, null::uuid, '', '', a.note, a.delta_paise, 0
+      from supplier_account_entry a where a.supplier_id = :s and a.kind in ('OPENING', 'ADJUST')""".formatted(ZONE);
 
   private final JdbcClient jdbc;
 
@@ -169,9 +177,41 @@ public class SupplierLedgerRepository {
         .query(Long.class).single();
   }
 
-  /** What the shop owes the supplier now: the sum of the due amounts of its purchases (negative: the supplier owes the shop). */
+  /** What the shop owes the supplier now: the due amounts of its purchases and what is on its account outside them (negative: the supplier owes the shop). */
   public long balance(UUID supplierId) {
-    return jdbc.sql("select coalesce(sum(due_paise), 0) from purchase where supplier_id = :s").param("s", supplierId).query(Long.class).single();
+    return jdbc.sql("select coalesce(sum(due_paise), 0) + (select account_paise from supplier where id = :s) from purchase where supplier_id = :s").param("s", supplierId).query(Long.class).single();
+  }
+
+  /** What is on the supplier's account outside its bills (below zero: an advance the shop paid). Lock the supplier first. */
+  public long account(UUID supplierId) {
+    return jdbc.sql("select account_paise from supplier where id = :s").param("s", supplierId).query(Long.class).single();
+  }
+
+  /** Moves the supplier's account outside its bills and keeps the line that says why (above zero: the shop owes more). Lock the supplier first. */
+  public void moveAccount(UUID supplierId, String kind, long delta, UUID voucherId, UUID purchaseId, String note, UUID actor, Instant now) {
+    if (delta == 0) return;
+    jdbc.sql("update supplier set account_paise = account_paise + :d where id = :s").param("d", delta).param("s", supplierId).update();
+    jdbc.sql("insert into supplier_account_entry (id, supplier_id, kind, delta_paise, voucher_id, purchase_id, note, created_by, created_at) "
+        + "values (:id, :s, :k, :d, :v, :p, :n, :by, :at)").param("id", UUID.randomUUID()).param("s", supplierId).param("k", kind).param("d", delta)
+        .param("v", voucherId, java.sql.Types.OTHER).param("p", purchaseId, java.sql.Types.OTHER).param("n", note).param("by", actor).param("at", Sql.ts(now)).update();
+  }
+
+  /** Names the voucher a payment made with an advance came from. */
+  public void linkVoucher(UUID paymentId, UUID voucherId) {
+    jdbc.sql("update purchase_payment set voucher_id = :v where id = :id").param("v", voucherId).param("id", paymentId).update();
+  }
+
+  /** Takes a cancelled voucher's adjustments off its bills (the rows stay, marked cancelled); returns the total taken off. */
+  public long cancelAdjustments(UUID voucherId, Instant now) {
+    long total = 0;
+    record Adj(UUID id, UUID purchaseId, long amount) {}
+    for (Adj a : jdbc.sql("select id, purchase_id, amount_paise from purchase_payment where voucher_id = :v and cancelled_at is null order by purchase_id for update")
+        .param("v", voucherId).query((r, i) -> new Adj(r.getObject("id", UUID.class), r.getObject("purchase_id", UUID.class), r.getLong("amount_paise"))).list()) {
+      jdbc.sql("update purchase_payment set cancelled_at = :at where id = :id").param("at", Sql.ts(now)).param("id", a.id()).update();
+      jdbc.sql("update purchase set paid_paise = paid_paise - :a where id = :id").param("a", a.amount()).param("id", a.purchaseId()).update();
+      total += a.amount();
+    }
+    return total;
   }
 
   /** Stores a refund. */
