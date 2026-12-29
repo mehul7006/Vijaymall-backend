@@ -57,12 +57,13 @@ public class AdminReportController {
    * @param outstandingOnly true (default) leaves out customers who owe nothing
    * @param eligibleOnly true keeps only customers with a credit limit above zero
    * @param q part of the name or mobile number, any case
+   * @param latestFirst true puts the customer with the newest entry first instead of the biggest balance
    */
   @GetMapping("/credit/accounts")
   public Page<CreditReportService.Debtor> creditAccounts(
       @RequestParam(defaultValue = "true") boolean outstandingOnly, @RequestParam(defaultValue = "false") boolean eligibleOnly,
-      @RequestParam(required = false) String q, @RequestParam(defaultValue = "0") int page,
-      @RequestParam(defaultValue = "20") int size) {
-    return creditReports.debtors(outstandingOnly, eligibleOnly, q, page, size);
+      @RequestParam(required = false) String q, @RequestParam(defaultValue = "false") boolean latestFirst,
+      @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+    return creditReports.debtors(outstandingOnly, eligibleOnly, q, latestFirst, page, size);
   }
 }

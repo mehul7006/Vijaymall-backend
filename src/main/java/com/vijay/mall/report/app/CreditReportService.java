@@ -140,8 +140,17 @@ public class CreditReportService {
    * @param q part of the name or mobile number, any case; blank for no search
    */
   @Transactional(readOnly = true)
-  @SuppressWarnings("unchecked")
   public Page<Debtor> debtors(boolean outstandingOnly, boolean eligibleOnly, String q, int page, int size) {
+    return debtors(outstandingOnly, eligibleOnly, q, false, page, size);
+  }
+
+  /**
+   * As above, with a choice of order.
+   * @param latestFirst true puts the customer with the newest udhar entry first (those without any entry last) instead of the biggest balance
+   */
+  @Transactional(readOnly = true)
+  @SuppressWarnings("unchecked")
+  public Page<Debtor> debtors(boolean outstandingOnly, boolean eligibleOnly, String q, boolean latestFirst, int page, int size) {
     int p = Math.max(0, page);
     int n = Page.clampSize(size);
     if (q != null && q.length() > 100) throw ApiException.validation("q", "must be at most 100 characters");
@@ -156,7 +165,8 @@ public class CreditReportService {
     var query = em.createNativeQuery("SELECT a.user_id, u.name, u.mobile, a.balance_paise, a.limit_paise, u.status = 'BLOCKED', "
         + "(SELECT MAX(l.created_at) FROM credit_ledger l WHERE l.user_id = a.user_id AND l.kind = 'SALE'), "
         + "(SELECT MAX(l.created_at) FROM credit_ledger l WHERE l.user_id = a.user_id AND l.kind IN ('PAYMENT', 'RECEIVED')) "
-        + "FROM " + from + " ORDER BY a.balance_paise DESC, u.name, a.user_id LIMIT :n OFFSET :o");
+        + "FROM " + from + " ORDER BY "
+        + (latestFirst ? "(SELECT MAX(l.created_at) FROM credit_ledger l WHERE l.user_id = a.user_id) DESC NULLS LAST, " : "") + "a.balance_paise DESC, u.name, a.user_id LIMIT :n OFFSET :o");
     params.forEach(query::setParameter);
     List<Object[]> found = query.setParameter("n", n + 1).setParameter("o", p * n).getResultList();
     List<Debtor> items = found.stream().map(row -> {

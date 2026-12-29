@@ -186,6 +186,29 @@ class CreditFlowIT extends IntegrationTestBase {
     assertThat(owing).anyMatch(d -> m.equals(d.get("mobile")) && ((Number) d.get("balancePaise")).longValue() == 20000);
   }
 
+  @Test
+  void accountsCanBeListedWithTheNewestEntryFirst() {
+    String big = mobile();
+    String small = mobile();
+    approve(big, 90000);
+    approve(small, 90000);
+    sell(big, 2, List.of(pay("CREDIT", 2 * RICE)));
+    sell(small, 1, List.of(pay("CREDIT", RICE)));
+    String admin = adminToken();
+    String url = "/api/v1/admin/credit/accounts?size=50";
+
+    List<Map> latest = (List<Map>) get(url + "&latestFirst=true", admin).getBody().get("items");
+    assertThat(latest.get(0).get("mobile")).isEqualTo(small);
+    assertThat(latest.get(1).get("mobile")).isEqualTo(big);
+
+    post("/api/v1/admin/credit/accounts/" + account(big).get("customerId") + "/adjust", admin, Map.of("amountPaise", -100, "note", "newest"));
+    latest = (List<Map>) get(url + "&latestFirst=true", admin).getBody().get("items");
+    assertThat(latest.get(0).get("mobile")).isEqualTo(big);
+
+    List<Map> biggest = (List<Map>) get(url, admin).getBody().get("items");
+    assertThat(biggest).extracting(d -> ((Number) d.get("balancePaise")).longValue()).isSortedAccordingTo(java.util.Comparator.reverseOrder());
+  }
+
   // ---------- reports ----------
   @Test
   void reportsShowCreditGivenRecoveredAndHowBillsWerePaid() {

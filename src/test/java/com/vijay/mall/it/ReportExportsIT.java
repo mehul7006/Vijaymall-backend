@@ -63,6 +63,8 @@ class ReportExportsIT extends IntegrationTestBase {
         A + "/reports/credit/export?" + d,
         A + "/credit/accounts/export?outstandingOnly=false",
         A + "/reports/expiry/export",
+        A + "/reports/destroyed/export?" + d,
+        A + "/reports/destroyed/export?reason=DAMAGED",
         A + "/stock/expiring/export?days=30",
         A + "/stock/valuation/export?groupBy=product",
         A + "/stock/low/export",
@@ -93,7 +95,7 @@ class ReportExportsIT extends IntegrationTestBase {
 
     // the content follows the report: the stock movement has the item-wise summary, the sales register the bill
     String moves = text(download(A + "/stock-movements/export?" + d, admin).getBody());
-    assertThat(moves).contains("Item-wise summary", name, "Purchased in", "Sold out", "Counter sale", "Purchase");
+    assertThat(moves).contains("Item-wise summary", name, "Purchased in", "Sold out", "Destroyed", "Counter sale", "Purchase");
     String register = text(download(A + "/reports/sales-register/export?" + d, admin).getBody());
     assertThat(register).contains("Sales register", (String) sale.getBody().get("invoiceNo"));
 
@@ -102,5 +104,89 @@ class ReportExportsIT extends IntegrationTestBase {
     assertThat(download(A + "/stock/low/export?format=doc", admin).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     assertThat(download(A + "/stock-movements/export?from=" + today + "&to=" + today.minusDays(1), admin).getStatusCode())
         .isEqualTo(HttpStatus.BAD_REQUEST);
+  }
+
+  /** The first sheet's cells of an Excel file as text. */
+  private static String cells(byte[] xlsx) throws Exception {
+    StringBuilder out = new StringBuilder();
+    try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(xlsx))) {
+      for (var e = zip.getNextEntry(); e != null; e = zip.getNextEntry()) {
+        if (e.getName().endsWith(".xml")) out.append(new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+      }
+    }
+    return out.toString();
+  }
+
+  private void both(String url, String token) {
+    String u = url + (url.contains("?") ? "&" : "?") + "format=";
+    var pdf = download(u + "pdf", token);
+    assertThat(pdf.getStatusCode()).as(u + "pdf: " + new String(pdf.getBody())).isEqualTo(HttpStatus.OK);
+    assertThat(new String(pdf.getBody(), 0, 5)).as(u).isEqualTo("%PDF-");
+    var xlsx = download(u + "xlsx", token);
+    assertThat(xlsx.getStatusCode()).as(u + "xlsx: " + new String(xlsx.getBody())).isEqualTo(HttpStatus.OK);
+    assertThat(new String(xlsx.getBody(), 0, 2)).as(u).isEqualTo("PK");
+  }
+
+  @Test
+  void accountsAndListsDownloadWithTheirFilters() throws Exception {
+    String admin = adminToken();
+    String cashier = token("cashier@vijaysupermall.local");
+    String mark = UUID.randomUUID().toString().substring(0, 8);
+    String mobile = "9" + String.format("%09d", Math.floorMod(UUID.randomUUID().getMostSignificantBits(), 1_000_000_000L));
+    var made = call(HttpMethod.POST, A + "/parties/CUSTOMER", admin, Map.of("name", "Buyer " + mark, "mobile", mobile, "openingPaise", 50_000,
+        "openingSide", "DEBTOR"), UUID.randomUUID().toString());
+    assertThat(made.getStatusCode()).as(String.valueOf(made.getBody())).isEqualTo(HttpStatus.CREATED);
+    String customer = (String) made.getBody().get("id");
+    var seller = call(HttpMethod.POST, A + "/parties/SUPPLIER", admin, Map.of("name", "Seller " + mark, "mobile", mobile, "address", "Main road",
+        "unregistered", true, "stateCode", "24", "openingPaise", 90_000, "openingSide", "CREDITOR"), UUID.randomUUID().toString());
+    assertThat(seller.getStatusCode()).as(String.valueOf(seller.getBody())).isEqualTo(HttpStatus.CREATED);
+    String supplier = (String) seller.getBody().get("id");
+    var got = call(HttpMethod.POST, A + "/parties/vouchers", admin, Map.of("partyType", "CUSTOMER", "partyId", customer, "direction", "IN",
+        "amountPaise", 12_345, "mode", "CASH", "note", "part " + mark), UUID.randomUUID().toString());
+    assertThat(got.getStatusCode()).as(String.valueOf(got.getBody())).isEqualTo(HttpStatus.CREATED);
+    var paid = call(HttpMethod.POST, A + "/parties/vouchers", admin, Map.of("partyType", "SUPPLIER", "partyId", supplier, "direction", "OUT",
+        "amountPaise", 23_456, "mode", "CASH"), UUID.randomUUID().toString());
+    assertThat(paid.getStatusCode()).as(String.valueOf(paid.getBody())).isEqualTo(HttpStatus.CREATED);
+
+    // the statement has the opening balance and the payment; the payment history only the payment
+    String d = "from=" + today + "&to=" + today;
+    String one = A + "/parties/CUSTOMER/" + customer + "/ledger/export?" + d;
+    String full = text(download(one, admin).getBody());
+    assertThat(full).contains("Account statement", "Buyer " + mark, "Opening balance", "Money received", "123.45", "376.55 Dr");
+    String only = text(download(one + "&paymentsOnly=true", admin).getBody());
+    assertThat(only).contains("Payment history", "Money received", "123.45").doesNotContain("Opening balance", "500.00");
+    assertThat(cells(download(one + "&format=xlsx", admin).getBody())).contains("Buyer " + mark, "Money received");
+    String sup = text(download(A + "/parties/SUPPLIER/" + supplier + "/ledger/export?" + d + "&paymentsOnly=true", admin).getBody());
+    assertThat(sup).contains("Seller " + mark, "Money paid", "234.56");
+
+    // the list downloads follow the filters
+    String debtors = text(download(A + "/parties/export?standing=DEBTOR&q=" + mark, admin).getBody());
+    assertThat(debtors).contains("Buyer " + mark, "376.55").doesNotContain("Seller " + mark);
+    assertThat(text(download(A + "/parties/export?type=SUPPLIER&q=" + mark, admin).getBody())).contains("Seller " + mark).doesNotContain("Buyer " + mark);
+    assertThat(text(download(A + "/parties/daily/export?" + d, admin).getBody())).contains("Buyer " + mark, "Seller " + mark);
+    assertThat(text(download(A + "/customers/export?q=" + mark, admin).getBody())).contains("Buyer " + mark, mobile);
+    assertThat(text(download(A + "/suppliers/export?q=" + mark, admin).getBody())).contains("Seller " + mark);
+
+    String staff = (String) post(A + "/payroll/staff", admin, Map.of("name", "Worker " + mark, "mobile", mobile, "role", "Helper", "joinedOn",
+        today.toString(), "monthlySalaryPaise", 1_000_000, "note", "")).getBody().get("staff").toString().replaceAll(".*id=([0-9a-f-]{36}).*", "$1");
+    assertThat(text(download(A + "/payroll/staff/" + staff + "/export", admin).getBody())).contains("Worker " + mark, "10,000.00");
+
+    // what a cashier may see on the page they may download, the rest not
+    for (String u : List.of(one, A + "/parties/export", A + "/parties/pending-bills/export", A + "/parties/daily/export", A + "/purchases/export",
+        A + "/purchases/export?overdue=true&supplier=x", A + "/purchase-returns/export", A + "/suppliers/export?active=true",
+        A + "/suppliers/" + supplier + "/statement/export", A + "/orders/export", A + "/orders/export?needsAction=true", A + "/orders/export?status=PLACED",
+        A + "/orders/export?date=" + today, A + "/orders/export?from=" + today + "T01:30:00", A + "/products/export", A + "/products/export?show=low",
+        A + "/products/export?show=out&q=a", A + "/products/export?show=inactive")) {
+      both(u, admin);
+      assertThat(download(u, cashier).getStatusCode()).as(u + " cashier").isEqualTo(HttpStatus.OK);
+    }
+    for (String u : List.of(A + "/customers/export", A + "/customers/" + customer + "/export", A + "/credit/accounts/" + customer + "/ledger/export",
+        A + "/refunds/export", A + "/refunds/export?status=FAILED", A + "/settlements/export", A + "/settlements/unsettled/export?overdueOnly=true",
+        A + "/settlements/exceptions/export?status=OPEN", A + "/payments/anomalies/export", A + "/flash-sales/report/export", A + "/coupons/export",
+        A + "/referral/export", A + "/bill-messages/export", A + "/payroll/staff/" + staff + "/export")) {
+      both(u, admin);
+      assertThat(download(u, cashier).getStatusCode()).as(u + " cashier").isEqualTo(HttpStatus.FORBIDDEN);
+    }
+    assertThat(download(A + "/products/export?show=wrong", admin).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
   }
 }

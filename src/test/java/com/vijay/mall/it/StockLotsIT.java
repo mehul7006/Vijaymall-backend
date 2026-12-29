@@ -238,6 +238,79 @@ class StockLotsIT extends IntegrationTestBase {
     invariant(p);
   }
 
+  private org.springframework.http.ResponseEntity<Map> remove(Object lot, Object qty, String reason, String comment, String key) {
+    Map<String, Object> body = new HashMap<>(Map.of("qty", qty, "reason", reason));
+    if (comment != null) body.put("comment", comment);
+    return call(HttpMethod.POST, "/api/v1/admin/stock/lots/" + lot + "/remove", admin(), body, key);
+  }
+
+  private long writtenOff() { return jdbc.queryForObject("select coalesce(sum(cost_paise), 0) from stock_allocation where ref_type = 'ADJUSTMENT'", Long.class); }
+
+  @Test
+  void damagedUnitsLeaveTheChosenBatchWithoutASaleAndAreListedInTheDestroyedReport() {
+    String p = product(false, false);
+    receive(p, 10, 4000, null, null, null);
+    receive(p, 10, 5000, null, null, LocalDate.now().plusDays(90).toString());
+    Object lot = lots(p).stream().filter(l -> l.get("expiryDate") != null).findFirst().orElseThrow().get("id");
+    long lost = writtenOff();
+    int bills = jdbc.queryForObject("select count(*) from pos_sale", Integer.class);
+
+    String key = UUID.randomUUID().toString();
+    var done = remove(lot, 3, "DAMAGED", " 3 broken ", key);
+    assertThat(done.getStatusCode()).as(String.valueOf(done.getBody())).isEqualTo(HttpStatus.OK);
+    assertThat(done.getBody()).containsEntry("qty", 3).containsEntry("leftInLot", 7).containsEntry("costPaise", 15000);
+    assertThat(remove(lot, 3, "DAMAGED", " 3 broken ", key).getBody()).as("a repeat removes nothing more").isEqualTo(done.getBody());
+    assertThat(onHand(p)).isEqualTo(17);
+    assertThat(jdbc.queryForObject("select qty_remaining from stock_lot where id = ?::uuid", Integer.class, lot)).as("the chosen batch").isEqualTo(7);
+    invariant(p);
+    assertThat(writtenOff() - lost).as("the loss in the profit and loss").isEqualTo(15000);
+    assertThat(jdbc.queryForObject("select count(*) from pos_sale", Integer.class)).isEqualTo(bills);
+    assertThat(jdbc.queryForObject("select delta from stock_movement where product_id = ?::uuid and reason = 'STOCK_REMOVED'", Integer.class, p)).isEqualTo(-3);
+
+    for (var bad : List.of(remove(lot, 8, "DAMAGED", null, null), remove(lot, 0, "DAMAGED", null, null), remove(lot, -1, "DAMAGED", null, null),
+        remove(lot, 1, "BROKEN", null, null), remove(lot, 1, "OTHER", " ", null), remove(lot, 1, "DAMAGED", "x".repeat(201), null))) {
+      assertThat(bad.getStatusCode()).as(String.valueOf(bad.getBody())).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+    assertThat(remove(UUID.randomUUID(), 1, "DAMAGED", null, null).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    assertThat(onHand(p)).isEqualTo(17);
+
+    // correcting the batch shows in the lot, the purchase line and the report
+    var fix = call(HttpMethod.PUT, "/api/v1/admin/stock/lots/" + lot + "/batch", admin(), Map.of("batchNo", " B-77 ", "expiryDate", "2031-05-01"), null);
+    assertThat(fix.getStatusCode()).as(String.valueOf(fix.getBody())).isEqualTo(HttpStatus.OK);
+    assertThat(jdbc.queryForObject("select i.batch_no || ' ' || i.expiry_date from purchase_item i join stock_lot l on l.purchase_item_id = i.id where l.id = ?::uuid",
+        String.class, lot)).isEqualTo("B-77 2031-05-01");
+    assertThat(call(HttpMethod.PUT, "/api/v1/admin/stock/lots/" + lot + "/batch", admin(), Map.of("batchNo", "x".repeat(41)), null).getStatusCode())
+        .isEqualTo(HttpStatus.BAD_REQUEST);
+    assertThat(call(HttpMethod.PUT, "/api/v1/admin/stock/lots/" + UUID.randomUUID() + "/batch", admin(), Map.of("batchNo", "x"), null).getStatusCode())
+        .isEqualTo(HttpStatus.NOT_FOUND);
+
+    assertThat(remove(lot, 7, "OWN_USE", null, null).getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(remove(lot, 1, "DAMAGED", null, null).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+    var report = get("/api/v1/admin/reports/destroyed", admin()).getBody();
+    List<Map> mine = ((List<Map>) report.get("items")).stream().filter(i -> p.equals(i.get("productId"))).toList();
+    assertThat(mine).extracting(i -> i.get("reason")).containsExactly("OWN_USE", "DAMAGED");
+    assertThat(mine.get(1)).containsEntry("batchNo", "B-77").containsEntry("expiryDate", "2031-05-01").containsEntry("qty", 3)
+        .containsEntry("costPaise", 15000).containsEntry("comment", "3 broken");
+    assertThat((String) mine.get(1).get("by")).isNotBlank();
+    assertThat((List<Map>) get("/api/v1/admin/reports/destroyed?reason=damaged", admin()).getBody().get("items")).allMatch(i -> "DAMAGED".equals(i.get("reason")));
+    for (String q : List.of("reason=x", "from=2026-02-02&to=2026-02-01", "from=2010-01-01&to=2026-01-01")) {
+      assertThat(get("/api/v1/admin/reports/destroyed?" + q, admin()).getStatusCode()).as(q).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+    assertThat(get("/api/v1/admin/reports/destroyed", token("cashier@vijaysupermall.local")).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+  }
+
+  @Test
+  void writingOffAWholeExpiredBatchIsListedAsExpired() {
+    String p = product(false, true);
+    receive(p, 4, 2500, null, null, LocalDate.now().plusDays(5).toString());
+    Object lot = lots(p).getFirst().get("id");
+    jdbc.update("update stock_lot set expiry_date = current_date - 3 where id = ?::uuid", lot);
+    assertThat(post("/api/v1/admin/stock/lots/" + lot + "/write-off", admin(), Map.of("reason", "smells")).getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(((List<Map>) get("/api/v1/admin/reports/destroyed?reason=EXPIRED", admin()).getBody().get("items")).stream()
+        .filter(i -> p.equals(i.get("productId"))).toList()).singleElement()
+        .satisfies(i -> assertThat(i).containsEntry("qty", 4).containsEntry("costPaise", 10000).containsEntry("comment", "smells"));
+  }
+
   @Test
   void valuationMarginAndSettingsEndpointsAnswerAndAreAdminOnly() {
     String p = product(false, false);

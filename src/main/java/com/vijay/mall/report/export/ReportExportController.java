@@ -111,6 +111,14 @@ public class ReportExportController {
     return send(ex.expiry(from, to), format);
   }
 
+  /** Stock removed without a sale. */
+  @GetMapping("/reports/destroyed/export")
+  public ResponseEntity<byte[]> destroyed(@RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate from,
+                                          @RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate to,
+                                          @RequestParam(required = false) String reason, @RequestParam(defaultValue = "pdf") String format) {
+    return send(ex.destroyed(from, to, reason), format);
+  }
+
   /** Lots expiring within some days. */
   @GetMapping("/stock/expiring/export")
   public ResponseEntity<byte[]> expiring(@RequestParam(required = false) Integer days, @RequestParam(defaultValue = "pdf") String format) {

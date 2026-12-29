@@ -171,32 +171,43 @@ public class PartyService {
   }
 
   /** Bills still pending, of one party or of all. */
-  public List<PendingBill> pending(String type, UUID id) { return repo.pending(type(type, true), id, MAX_ROWS); }
+  public List<PendingBill> pending(String type, UUID id) { return pending(type, id, MAX_ROWS); }
+
+  /** The same with at most {@code max} bills, for a download. */
+  public List<PendingBill> pending(String type, UUID id, int max) { return repo.pending(type(type, true), id, max); }
 
   /** The party's account from {@code from} to {@code to}, both included (default: the last 12 months). */
   @Transactional(readOnly = true)
-  public Ledger ledger(String type, UUID id, LocalDate from, LocalDate to) {
+  public Ledger ledger(String type, UUID id, LocalDate from, LocalDate to) { return ledger(type, id, from, to, MAX_ROWS); }
+
+  /** The same with at most {@code max} lines, for a download. */
+  @Transactional(readOnly = true)
+  public Ledger ledger(String type, UUID id, LocalDate from, LocalDate to, int max) {
     PartyView p = get(type, id);
     LocalDate t = to == null ? today() : to;
     LocalDate f = from == null ? t.minusYears(1) : from;
     if (f.isAfter(t)) throw ApiException.validation("from", "must not be after to");
     long opening = repo.opening(p.type(), id, start(f));
-    List<LedgerRow> rows = repo.ledger(p.type(), id, start(f), start(t.plusDays(1)), opening, MAX_ROWS + 1);
-    boolean cut = rows.size() > MAX_ROWS;
-    if (cut) rows = rows.subList(0, MAX_ROWS);
+    List<LedgerRow> rows = repo.ledger(p.type(), id, start(f), start(t.plusDays(1)), opening, max + 1);
+    boolean cut = rows.size() > max;
+    if (cut) rows = rows.subList(0, max);
     long debit = rows.stream().mapToLong(LedgerRow::debitPaise).sum(), credits = rows.stream().mapToLong(LedgerRow::creditPaise).sum();
     return new Ledger(p, f, t, opening, debit, credits, opening + debit - credits, rows, cut);
   }
 
   /** Every receipt from and payment to customers and suppliers in a period (default today). */
   @Transactional(readOnly = true)
-  public Daily daily(LocalDate from, LocalDate to) {
+  public Daily daily(LocalDate from, LocalDate to) { return daily(from, to, MAX_ROWS); }
+
+  /** The same with at most {@code max} entries, for a download. */
+  @Transactional(readOnly = true)
+  public Daily daily(LocalDate from, LocalDate to, int max) {
     LocalDate t = to == null ? (from == null ? today() : from) : to;
     LocalDate f = from == null ? t : from;
     if (f.isAfter(t)) throw ApiException.validation("from", "must not be after to");
-    List<Movement> rows = repo.movements(start(f), start(t.plusDays(1)), MAX_ROWS + 1);
-    boolean cut = rows.size() > MAX_ROWS;
-    if (cut) rows = rows.subList(0, MAX_ROWS);
+    List<Movement> rows = repo.movements(start(f), start(t.plusDays(1)), max + 1);
+    boolean cut = rows.size() > max;
+    if (cut) rows = rows.subList(0, max);
     Map<String, long[]> modes = new LinkedHashMap<>();
     long in = 0, out = 0;
     for (Movement m : rows) {

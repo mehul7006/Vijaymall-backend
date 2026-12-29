@@ -1,6 +1,7 @@
 package com.vijay.mall.inventory.infra;
 
 import com.vijay.mall.inventory.domain.Lot;
+import com.vijay.mall.inventory.domain.RemovalReason;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
@@ -223,6 +224,25 @@ public class LotRepository {
         .param("pr", pricePaise).param("mrp", mrpPaise).param("id", lotId).update();
     // offline tills download products changed since their copy: the lot's barcode carries this price
     jdbc.sql("update product set updated_at = now() where id = (select product_id from stock_lot where id = :id)").param("id", lotId).update();
+  }
+
+  /** Corrects the batch number and expiry date of a lot, and of the purchase line and printed barcodes that carry the same ones. */
+  public void setBatch(UUID lotId, String batchNo, LocalDate expiry) {
+    for (String target : List.of("stock_lot set %s where id = :id", "purchase_item set %s where id = (select purchase_item_id from stock_lot where id = :id)",
+        "batch_barcode set %s where lot_id = :id")) {
+      jdbc.sql("update " + target.formatted("batch_no = :b, expiry_date = :e")).param("b", batchNo).param("e", expiry, java.sql.Types.DATE)
+          .param("id", lotId).update();
+    }
+    jdbc.sql("update product set updated_at = now() where id = (select product_id from stock_lot where id = :id)").param("id", lotId).update();
+  }
+
+  /** Records stock taken off the shelf without a sale. */
+  public void insertRemoval(UUID id, Lot lot, int qty, long costPaise, RemovalReason reason, String comment, UUID actor, Instant now) {
+    jdbc.sql("""
+        insert into stock_removal (id, lot_id, product_id, qty, cost_paise, cost_known, reason, comment, actor_id, created_at)
+        values (:id, :l, :p, :q, :c, :k, :r, :m, :a, :now)""")
+        .param("id", id).param("l", lot.id()).param("p", lot.productId()).param("q", qty).param("c", costPaise).param("k", lot.costKnown())
+        .param("r", reason.name()).param("m", comment).param("a", actor).param("now", ts(now)).update();
   }
 
   /** The price and MRP now on the product. {price, mrp}. */
