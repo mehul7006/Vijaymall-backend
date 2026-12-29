@@ -49,4 +49,7 @@ public final class ReportExports {
 
   /** dd-MM-yyyy. */
   public static String day(LocalDate d) { return d == null ? "" : DAY.format(d); }
+
+  /** An amount of zero or more as rupees with Indian commas, such as 1,20,000.50, for a cell that also holds words. */
+  public static String rupees(long paise) { return ReportPdf.group(paise / 100) + String.format(java.util.Locale.ROOT, ".%02d", paise % 100); }
 }

@@ -337,11 +337,35 @@ public class LotService {
 
   /** Empties a lot that {@link #lockLot} returned: records the units as taken by an adjustment and lets a lot-priced product's price move on. */
   @Transactional
-  public void writeOff(Lot lot) {
+  public void writeOff(Lot lot) { remove(lot, lot.qtyRemaining(), lot.id()); }
+
+  /**
+   * Takes {@code qty} units out of a lot that {@link #lockLot} returned, recorded as taken by an adjustment under {@code refId}; a lot-priced
+   * product's price moves on when the lot becomes empty.
+   *
+   * @return the cost of the units, in whole paise
+   */
+  @Transactional
+  public long remove(Lot lot, int qty, UUID refId) {
     Instant now = clock.instant();
-    repo.decrement(Map.of(lot.id(), lot.qtyRemaining()));
-    repo.insertAllocations(List.of(new Allocation(UUID.randomUUID(), lot.id(), lot.productId(), ADJUSTMENT, lot.id(), lot.qtyRemaining(), lot.unitCost(),
-        lot.unitCost().multiply(BigDecimal.valueOf(lot.qtyRemaining())).setScale(0, RoundingMode.HALF_UP).longValueExact(), 0, 0)), now);
+    long cost = costOf(lot, qty);
+    repo.decrement(Map.of(lot.id(), qty));
+    repo.insertAllocations(List.of(new Allocation(UUID.randomUUID(), lot.id(), lot.productId(), ADJUSTMENT, refId, qty, lot.unitCost(), cost, 0, 0)), now);
     resync(Set.of(lot.productId()), now);
+    return cost;
+  }
+
+  /** The cost of {@code qty} units of a lot, in whole paise. */
+  public static long costOf(Lot lot, int qty) {
+    return lot.unitCost().multiply(BigDecimal.valueOf(qty)).setScale(0, RoundingMode.HALF_UP).longValueExact();
+  }
+
+  /** Corrects the batch number and expiry date of a lot (null: no date); the product may now sell another lot first. */
+  @Transactional
+  public void setBatch(Lot lot, String batchNo, java.time.LocalDate expiry) {
+    Instant now = clock.instant();
+    repo.setBatch(lot.id(), batchNo, expiry);
+    resync(Set.of(lot.productId()), now);
+    if (events != null) events.publishEvent(new CatalogChanged(CatalogChanged.CATALOG, now));
   }
 }

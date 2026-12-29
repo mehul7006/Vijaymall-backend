@@ -397,6 +397,41 @@ public class InventoryService {
     return lot.qtyRemaining();
   }
 
+  /** What {@link #removeFromLot} did: the lot as it was before, and the cost of the units taken. */
+  public record Removed(Lot lot, long costPaise) {}
+
+  /**
+   * Takes some units of one lot off the stock without a sale (damaged, expired, stolen...): the lot and the product's stock go down by
+   * {@code qty}, recorded as {@code STOCK_REMOVED}.
+   *
+   * @param refId the removal entry behind it
+   * @throws ApiException 404 unknown lot; 409 LOT_EMPTY; 400 more than the lot has; 409 STOCK_MISMATCH
+   */
+  @Transactional
+  public Removed removeFromLot(UUID lotId, int qty, UUID refId, UUID actorId) {
+    if (lots == null) throw new IllegalStateException("lots are not available");
+    Lot lot = lots.lockLot(lotId).orElseThrow(() -> ApiException.notFound("Lot"));
+    if (lot.qtyRemaining() == 0) throw ApiException.conflict("LOT_EMPTY", "This lot has no stock left", Map.of());
+    if (qty < 1 || qty > lot.qtyRemaining()) throw ApiException.validation("qty", "must be 1 to " + lot.qtyRemaining() + " (what is left in this batch)");
+    if (repo.add(lot.productId(), -qty, clock.instant()) == 0) {
+      throw ApiException.conflict("STOCK_MISMATCH", "Stock on hand is lower than the lot; run the lot check", Map.of());
+    }
+    repo.movement(lot.productId(), -qty, "STOCK_REMOVED", refId, actorId, clock.instant());
+    long cost = lots.remove(lot, qty, refId);
+    changed(Map.of(lot.productId(), -qty), "STOCK_REMOVED");
+    alertIfLow(Map.of(lot.productId(), qty));
+    return new Removed(lot, cost);
+  }
+
+  /** Corrects the batch number and expiry date of a lot; returns the lot as it was before. */
+  @Transactional
+  public Lot setLotBatch(UUID lotId, String batchNo, LocalDate expiry) {
+    if (lots == null) throw new IllegalStateException("lots are not available");
+    Lot lot = lots.lockLot(lotId).orElseThrow(() -> ApiException.notFound("Lot"));
+    lots.setBatch(lot, batchNo, expiry);
+    return lot;
+  }
+
   /** Sets or clears a lot's own selling price and MRP (see {@link LotService#setPrice}). */
   public com.vijay.mall.inventory.domain.Lot setLotPrice(UUID lotId, Long pricePaise, Long mrpPaise) {
     if (lots == null) throw new IllegalStateException("lots are not available");

@@ -36,7 +36,7 @@ public enum StaffRight {
   // ---- purchases and expenses
   PURCHASES("purchases", true, null, "GET,POST /admin/purchases", "GET,PATCH /admin/purchases/*", "GET,POST /admin/purchases/*/attachment",
       "GET,POST /admin/purchases/*/returns", "GET /admin/purchase-returns/**", "GET,POST /admin/suppliers", "GET,PUT /admin/suppliers/*",
-      "GET /admin/suppliers/*/*"),
+      "GET /admin/suppliers/*/*", "GET /admin/suppliers/*/statement/export"),
   PURCHASE_MANAGE("purchases", false, PURCHASES, "DELETE /admin/purchases/*/attachment", "POST /admin/suppliers/*/activate",
       "POST /admin/suppliers/*/deactivate", "POST /admin/suppliers/*/refunds"),
   EXPENSES("purchases", true, null, "GET,POST /admin/expenses", "GET /admin/expenses/*", "GET /admin/expense-heads"),
@@ -44,17 +44,18 @@ public enum StaffRight {
   /** Also shows salaries in the expense list. Who may sign in as staff stays with the admin. */
   SALARY("purchases", false, EXPENSES, "GET /admin/payroll/register/**", "GET,POST /admin/payroll/staff", "GET,PUT /admin/payroll/staff/*",
       "POST /admin/payroll/staff/*/salary", "GET /admin/payroll/staff/*/attendance", "POST /admin/payroll/staff/*/absences",
-      "POST /admin/payroll/staff/*/present", "GET /admin/expenses/export"),
+      "POST /admin/payroll/staff/*/present", "GET /admin/payroll/staff/*/export", "GET /admin/expenses/export"),
   // ---- stock
   INVENTORY("stock", true, null, "POST /admin/products", "PUT,PATCH /admin/products/*", "PUT /admin/products/*/pos", "POST /admin/products/*/variants",
       "POST /admin/products/*/stock", "POST /admin/products/*/image", "POST /admin/products/*/images/2", "DELETE /admin/products/*/images/*",
-      "PUT /admin/product-groups/*", "GET /admin/products/*/purchase-prices", "GET /pos/products"),
+      "PUT /admin/product-groups/*", "GET /admin/products/*/purchase-prices", "GET /admin/products/export", "GET /pos/products"),
   PRODUCT_DELETE("stock", false, INVENTORY, "DELETE /admin/products/*"),
   STOCK("stock", true, null, "POST /admin/stock-takes", "GET /admin/stock-movements", "POST /admin/stock/lots/*/write-off", "PUT /admin/stock/lots/*/price",
+      "POST /admin/stock/lots/*/remove", "PUT /admin/stock/lots/*/batch",
       "GET /admin/stock/low", "GET /admin/stock/expiring", "GET,PUT /admin/variants/*/lot-settings", "POST /admin/products/*/stock"),
   STOCK_REPORT("stock", false, STOCK, "GET /admin/stock/valuation/**", "GET /admin/stock/lot-check", "GET /admin/stock/defective/**",
       "POST /admin/stock/defective/*/resolve", "GET /admin/stock/low/export", "GET /admin/stock/expiring/export", "GET /admin/stock-movements/export",
-      "GET /admin/reports/margin/**", "GET /admin/reports/expiry/**"),
+      "GET /admin/reports/margin/**", "GET /admin/reports/expiry/**", "GET /admin/reports/destroyed/**"),
   LABELS("stock", true, null, "POST /admin/labels", "GET,PUT /admin/labels/**", "POST /admin/variants/*/barcode/generate", "GET /admin/label-templates",
       "GET /admin/label-templates/*"),
   LABEL_DESIGN("stock", false, LABELS, "POST /admin/label-templates/**", "PUT,DELETE /admin/label-templates/*"),
@@ -65,6 +66,7 @@ public enum StaffRight {
       "GET /admin/payments/**", "GET /admin/payment-terminals", "GET /admin/reports/day-book/bank-statement/**"),
   REFUNDS("reports", false, null, "GET,POST /admin/refunds/**"),
   REPORTS("reports", false, null, "GET,POST /admin/reports/**", "GET /admin/reports/credit/**", "GET /admin/reports/margin/**", "GET /admin/reports/expiry/**",
+      "GET /admin/reports/destroyed/**",
       "GET /admin/reports/day-book/bank-statement/**", "GET /admin/receipts/**", "GET /admin/pos/shifts/**"),
   // ---- messages
   PUSH("messages", false, null, "GET,POST,PUT,DELETE /admin/notifications/**"),

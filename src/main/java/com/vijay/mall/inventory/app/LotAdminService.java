@@ -6,9 +6,12 @@ import com.vijay.mall.common.live.CatalogChanged;
 import com.vijay.mall.common.outbox.OutboxService;
 import com.vijay.mall.config.RuntimeSettings;
 import com.vijay.mall.config.Settings;
+import com.vijay.mall.inventory.domain.RemovalReason;
 import com.vijay.mall.inventory.infra.LotReportRepository.LotRow;
 import com.vijay.mall.inventory.infra.LotRepository;
 import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -82,9 +85,51 @@ public class LotAdminService {
   /** Takes everything left in one lot out of stock (expired or spoiled goods). Audited. Returns the units written off. */
   @Transactional
   public Map<String, Object> writeOff(UUID actor, UUID lotId, String reason) {
+    var lot = lots.findLot(lotId).orElse(null);
     int units = inventory.writeOffLot(lotId, actor);
+    if (lot != null) {
+      boolean expired = lot.expiryDate() != null && lot.expiryDate().isBefore(today());
+      lots.insertRemoval(UUID.randomUUID(), lot, units, LotService.costOf(lot, units), expired ? RemovalReason.EXPIRED : RemovalReason.OTHER,
+          reason == null ? "" : reason.strip(), actor, clock.instant());
+    }
     audit.log(actor, "LOT_WRITE_OFF", "stock_lot", lotId, units + " units" + (reason == null || reason.isBlank() ? "" : ": " + reason.strip()));
     return Map.of("lotId", lotId, "unitsWrittenOff", units);
+  }
+
+  private LocalDate today() { return LocalDate.now(clock.withZone(ZoneId.of("Asia/Kolkata"))); }
+
+  /** What a removal did, for the screen: units before and after in the batch, and the cost lost. */
+  public record Removal(UUID id, UUID lotId, UUID productId, int qty, int leftInLot, long costPaise, boolean costKnown, String reason) {}
+
+  /**
+   * Takes some units of one batch out of stock without a sale, with the reason and a comment (needed for OTHER). Audited, and listed in the
+   * destroyed stock report.
+   */
+  @Transactional
+  public Removal remove(UUID actor, UUID lotId, int qty, String reason, String comment) {
+    RemovalReason why = RemovalReason.parse(reason);
+    String text = comment == null ? "" : comment.strip();
+    if (why == RemovalReason.OTHER && text.isEmpty()) throw ApiException.validation("comment", "write why the stock is removed");
+    UUID id = UUID.randomUUID();
+    var done = inventory.removeFromLot(lotId, qty, id, actor);
+    var lot = done.lot();
+    lots.insertRemoval(id, lot, qty, done.costPaise(), why, text, actor, clock.instant());
+    audit.log(actor, "STOCK_REMOVED", "stock_lot", lotId, qty + " units, " + why + (text.isEmpty() ? "" : ": " + text));
+    return new Removal(id, lotId, lot.productId(), qty, lot.qtyRemaining() - qty, done.costPaise(), lot.costKnown(), why.name());
+  }
+
+  /** Corrects the batch number and expiry date of a batch already in stock (blank and null: none). Audited with the old values. */
+  @Transactional
+  public Map<String, Object> setBatch(UUID actor, UUID lotId, String batchNo, LocalDate expiry) {
+    String batch = batchNo == null ? "" : batchNo.strip();
+    var before = inventory.setLotBatch(lotId, batch, expiry);
+    audit.log(actor, "LOT_BATCH", "stock_lot", lotId, "batch '" + before.batchNo() + "' -> '" + batch + "', expiry " + before.expiryDate() + " -> " + expiry);
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("lotId", lotId);
+    out.put("productId", before.productId());
+    out.put("batchNo", batch);
+    out.put("expiryDate", expiry);
+    return out;
   }
 
   /**

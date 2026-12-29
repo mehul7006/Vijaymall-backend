@@ -16,6 +16,7 @@ import com.vijay.mall.common.export.ReportExports;
 import com.vijay.mall.expense.app.ExpenseService;
 import com.vijay.mall.expense.infra.ExpenseRepository;
 import com.vijay.mall.inventory.app.LotReportService;
+import com.vijay.mall.inventory.domain.RemovalReason;
 import com.vijay.mall.inventory.infra.LotReportRepository;
 import com.vijay.mall.payment.app.BankReportService;
 import com.vijay.mall.payment.infra.BankReportRepository;
@@ -28,6 +29,7 @@ import com.vijay.mall.purchasing.infra.PurchaseReportRepository;
 import com.vijay.mall.report.app.AuditLogService;
 import com.vijay.mall.report.app.CounterControlsService;
 import com.vijay.mall.report.app.CreditReportService;
+import com.vijay.mall.report.app.DestroyedStockService;
 import com.vijay.mall.report.app.ExpiryReportService;
 import com.vijay.mall.report.app.FinancialStatementService;
 import com.vijay.mall.report.app.GstComputationService;
@@ -69,7 +71,7 @@ public class ReportExportService {
   public static final int CAP = 20_000;
   private static final ZoneId IST = InvoiceNumbers.SHOP_ZONE;
   private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("dd-MM-yyyy hh:mm a", Locale.ENGLISH);
-  private static final String CUT = "Only the first " + String.format("%,d", CAP) + " rows are in this file. Pick a shorter period for the rest.";
+  static final String CUT = "Only the first " + String.format("%,d", CAP) + " rows are in this file. Pick a shorter period for the rest.";
 
   private final ShopService shop;
   private final JdbcClient jdbc;
@@ -82,6 +84,7 @@ public class ReportExportService {
   private final CreditReportService credit;
   private final CounterControlsService controls;
   private final ExpiryReportService expiry;
+  private final DestroyedStockService destroyed;
   private final ReportService reports;
   private final LotReportService lots;
   private final PurchaseReportService purchases;
@@ -96,7 +99,8 @@ public class ReportExportService {
                              FinancialStatementService fin, SalesRegisterService sales, ReportSummaryService summaries, CreditReportService credit,
                              CounterControlsService controls, ExpiryReportService expiry, ReportService reports, LotReportService lots,
                              PurchaseReportService purchases, ExpenseService expenses, BankReportService bank, PayrollService payroll,
-                             ShiftService shifts, AuditLogService audit) {
+                             ShiftService shifts, AuditLogService audit, DestroyedStockService destroyed) {
+    this.destroyed = destroyed;
     this.shop = shop;
     this.jdbc = jdbc;
     this.clock = clock;
@@ -350,6 +354,25 @@ public class ReportExportService {
     return new Export(b.build(), "EXPIRY_" + r.from() + "_" + r.to());
   }
 
+  /** Stock removed without a sale, newest first, with the cost per reason. */
+  public Export destroyed(LocalDate from, LocalDate to, String reason) {
+    var r = destroyed.report(from, to, reason);
+    var b = ReportDoc.builder("Destroyed stock", shopName(), ReportExports.period(r.from(), r.to()));
+    List<Fact> facts = new ArrayList<>(List.of(new Fact("Entries", r.entries()), new Fact("Loss at cost", money(r.costPaise()))));
+    for (var s : r.reasons()) facts.add(new Fact(RemovalReason.parse(s.reason()).label(), money(s.costPaise())));
+    b.facts("", facts);
+    List<List<Object>> rows = new ArrayList<>();
+    for (var x : r.items()) {
+      rows.add(row(when(x.at()), x.name(), x.packSize(), x.batchNo(), ReportExports.day(x.expiryDate()), x.qty(), x.costKnown() ? money(x.costPaise()) : "?",
+          RemovalReason.parse(x.reason()).label(), x.comment(), x.by().isEmpty() ? "Automatic" : x.by()));
+    }
+    b.table("", List.of(text("Date"), text("Product"), text("Pack"), text("Batch"), text("Expiry"), num("Qty"), num("Cost"), text("Reason"),
+        text("Comment"), text("By")), rows, row("TOTAL", "", "", "", "", "", money(r.costPaise()), "", "", ""));
+    b.note("Removed without a sale: not in sales, GST on sales, cash or bank. The cost is the \"Stock written off\" loss. Weighed items are in grams.");
+    if (r.truncated()) b.note("Only the newest " + DestroyedStockService.MAX_ROWS + " entries fit; pick a shorter period for the rest.");
+    return new Export(b.build(), "DESTROYED_STOCK_" + r.from() + "_" + r.to());
+  }
+
   /** Lots with stock expiring within {@code days} days (expired ones included). */
   public Export expiring(Integer days) {
     var r = lots.expiring(days);
@@ -401,8 +424,8 @@ public class ReportExportService {
   private record Move(Instant at, UUID productId, String name, String pack, int delta, String reason, UUID refId, UUID actorId) {}
 
   /**
-   * Stock movements of a period (both days included, India time; default the last 30 days): an item-wise summary (purchased in, sold out,
-   * other, net) and the movement list. {@code productId} limits it to one product.
+   * Stock movements of a period (both days included, India time; default the last 30 days): an item-wise summary (purchased in, returned to
+   * supplier, sold out, destroyed, other, net) and the movement list. {@code productId} limits it to one product.
    */
   public Export stockMovements(UUID productId, LocalDate from, LocalDate to) {
     LocalDate t = to != null ? to : today();
@@ -424,38 +447,42 @@ public class ReportExportService {
 
     record Sum(String name, String pack, long[] v) {}
     Map<UUID, Sum> byItem = new LinkedHashMap<>();
-    long[] tot = new long[4];
+    long[] tot = new long[6];
     for (Move m : moves) {
-      Sum s = byItem.computeIfAbsent(m.productId(), k -> new Sum(m.name(), m.pack(), new long[4]));
+      Sum s = byItem.computeIfAbsent(m.productId(), k -> new Sum(m.name(), m.pack(), new long[6]));
       int col = switch (m.reason() == null ? "" : m.reason()) {
-        case "PURCHASE", "PURCHASE_RETURN" -> 0;
-        case "POS_SALE", "POS_RETURN", "ORDER", "ORDER_RETURN", "CANCEL" -> 1;
-        default -> 2;
+        case "PURCHASE" -> 0;
+        case "PURCHASE_RETURN" -> 1;
+        case "POS_SALE", "POS_RETURN", "ORDER", "ORDER_RETURN", "CANCEL" -> 2;
+        case "STOCK_REMOVED", "EXPIRY_WRITE_OFF" -> 3;
+        default -> 4;
       };
-      long v = col == 1 ? -m.delta() : m.delta();
+      long v = col >= 1 && col <= 3 ? -m.delta() : m.delta();
       s.v()[col] += v;
-      s.v()[3] += m.delta();
+      s.v()[5] += m.delta();
       tot[col] += v;
-      tot[3] += m.delta();
+      tot[5] += m.delta();
     }
     List<Sum> sums = new ArrayList<>(byItem.values());
     sums.sort((a, c) -> String.CASE_INSENSITIVE_ORDER.compare(a.name(), c.name()));
     List<List<Object>> items = new ArrayList<>();
-    for (Sum s : sums) items.add(row(s.name(), s.pack(), s.v()[0], s.v()[1], s.v()[2], s.v()[3]));
+    for (Sum s : sums) items.add(row(s.name(), s.pack(), s.v()[0], s.v()[1], s.v()[2], s.v()[3], s.v()[4], s.v()[5]));
 
     String title = productId == null ? "Stock movement" : "Stock movement - " + (sums.isEmpty() ? "product" : sums.getFirst().name());
     var b = ReportDoc.builder(title, shopName(), ReportExports.period(f, t));
     b.facts("", List.of(new Fact("Movements", moves.size()), new Fact("Products", sums.size()), new Fact("Purchased in", tot[0]),
-        new Fact("Sold out", tot[1]), new Fact("Other changes", tot[2]), new Fact("Net change", tot[3])));
-    b.table("Item-wise summary", List.of(text("Product"), text("Pack"), num("Purchased in"), num("Sold out"), num("Other (+/-)"), num("Net change")),
-        items, row("TOTAL", "", tot[0], tot[1], tot[2], tot[3]));
+        new Fact("Returned to supplier", tot[1]), new Fact("Sold out", tot[2]), new Fact("Destroyed", tot[3]), new Fact("Other changes", tot[4]),
+        new Fact("Net change", tot[5])));
+    b.table("Item-wise summary", List.of(text("Product"), text("Pack"), num("Purchased in"), num("Returned to supplier"), num("Sold out"),
+            num("Destroyed"), num("Other (+/-)"), num("Net change")),
+        items, row("TOTAL", "", tot[0], tot[1], tot[2], tot[3], tot[4], tot[5]));
     List<List<Object>> rows = new ArrayList<>();
     for (Move m : moves) {
       rows.add(row(when(m.at()), m.name(), m.pack(), m.delta() > 0 ? "+" + m.delta() : Integer.toString(m.delta()), reason(m.reason()),
           m.refId() == null ? "" : refs.getOrDefault(m.refId(), ""), m.actorId() == null ? "" : people.getOrDefault(m.actorId(), "")));
     }
     b.table("Movements", List.of(text("Date"), text("Product"), text("Pack"), num("Change"), text("Reason"), text("Ref"), text("By")), rows, null);
-    b.note("Purchased in = purchases less goods sent back to suppliers. Sold out = counter and online sales less returns and cancelled orders. "
+    b.note("Destroyed = damaged, expired, stolen or used stock. Other = stock counts and corrections. Sold out = counter and online sales less returns and cancelled orders. "
         + "Weighed items are in grams.");
     if (cut) b.note(CUT);
     return new Export(b.build(), "STOCK_MOVEMENT_" + f + (f.equals(t) ? "" : "_" + t));
@@ -475,6 +502,7 @@ public class ReportExportService {
       case "ADJUST" -> "Adjustment";
       case "STOCK_TAKE" -> "Stock count";
       case "EXPIRY_WRITE_OFF" -> "Expired - written off";
+      case "STOCK_REMOVED" -> "Destroyed / removed";
       case "DEFECTIVE_REVIEW_RESTOCK" -> "Defective - put back";
       default -> r.replace('_', ' ').toLowerCase(Locale.ROOT);
     };

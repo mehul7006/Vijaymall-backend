@@ -244,7 +244,7 @@ final class ReportPdf {
     return clean(String.valueOf(v));
   }
 
-  private static String group(long r) {
+  static String group(long r) {
     String s = Long.toString(r);
     if (s.length() <= 3) return s;
     String last = s.substring(s.length() - 3), rest = s.substring(0, s.length() - 3);
