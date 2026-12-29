@@ -1,7 +1,6 @@
-- New: remove damaged or expired stock (Stock > Remove damaged or expired stock). Choose the item and lot, the quantity and the reason. The goods leave the stock without a sale or a Rs 0 bill.
-- New: Destroyed stock report, with quantity, cost and reason.
-- Batch number and expiry date are now directly on each purchase line, and can be corrected later from the stock lot. The purchase bill and the reports are corrected too.
-- PDF and Excel download, with your filters, on more pages: customer and supplier accounts, payment history and lists.
-- Credit (udhar) page: accounts come first, latest entry on top, 5 rows at a time with "See more".
-- Stock movement shows removed stock separately from sales.
-- Cashiers with the right "Stock in, count and lots" can also remove damaged stock and correct batch numbers. The admin can change this under People > Cashier rights.
+- Fixed: a new item saved with no stock, or an item edited while out of stock, became "Inactive" by itself. It now stays on sale.
+- Fixed: the "Available for sale" switch on the product page did not stay on after saving. It now works. Items that are already inactive: open the item, turn on "Available for sale" and save once.
+- New: "Send to supplier" in the Destroyed stock report. Damaged or expired goods go back to the supplier with a debit note, and their cost is no longer a loss.
+- Damaged goods a customer brought back: "Return to supplier" now makes the debit note by itself.
+- A return is taken off what you owe that supplier, oldest unpaid bill first. If everything is paid, the amount is kept for the next bill.
+- Clearer help for loose items: MRP and price are for 1 kg, and the purchase quantity can be typed in kg or grams.

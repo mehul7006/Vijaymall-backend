@@ -38,6 +38,12 @@ public class DefectiveService {
   private final AuditService audit;
   private final Clock clock;
 
+  private SupplierReturns supplierReturns;
+
+  /** Optional (plain unit tests run without it): makes the debit note for goods sent back to the supplier. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setSupplierReturns(@org.springframework.context.annotation.Lazy SupplierReturns supplierReturns) { this.supplierReturns = supplierReturns; }
+
   /** Creates the service. */
   public DefectiveService(DefectiveRepository repo, InventoryService inventory, AuditService audit, Clock clock) {
     this.repo = repo;
@@ -121,7 +127,9 @@ public class DefectiveService {
     if (!repo.resolve(id, status, n, actor, clock.instant())) {
       throw ApiException.conflict("DEFECTIVE_NOT_HELD", "Only a batch confirmed as defective can be written off or sent back", Map.of("status", currentStatus(id, row)));
     }
-    audit.log(actor, "DEFECTIVE_" + a, "defective_stock", id, row.productName() + " x" + row.qty());
+    String supplierNote = "RETURN_TO_SUPPLIER".equals(a) && supplierReturns != null ? supplierReturns.sendDefective(actor, row) : "";
+    if (!supplierNote.isEmpty()) repo.setSupplierNote(id, supplierNote);
+    audit.log(actor, "DEFECTIVE_" + a, "defective_stock", id, row.productName() + " x" + row.qty() + (supplierNote.isEmpty() ? "" : " " + supplierNote));
     return repo.find(id).orElseThrow();
   }
 

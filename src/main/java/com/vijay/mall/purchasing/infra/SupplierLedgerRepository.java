@@ -171,6 +171,13 @@ public class SupplierLedgerRepository {
         .query((r, i) -> new Due(r.getObject("id", UUID.class), r.getObject("supplier_id", UUID.class), r.getLong("due_paise"))).list();
   }
 
+  /** The bills of a supplier with something still to pay, oldest first, locked. */
+  public List<Due> lockUnpaidPurchases(UUID supplierId) {
+    return jdbc.sql("select id, supplier_id, due_paise from purchase where supplier_id = :s and due_paise > 0 order by invoice_date, id for update")
+        .param("s", supplierId)
+        .query((r, i) -> new Due(r.getObject("id", UUID.class), r.getObject("supplier_id", UUID.class), r.getLong("due_paise"))).list();
+  }
+
   /** The credit of a supplier: the sum of what its purchases have overpaid or returned beyond what was owed. */
   public long credit(UUID supplierId) {
     return jdbc.sql("select coalesce(sum(-due_paise), 0) from purchase where supplier_id = :s and due_paise < 0").param("s", supplierId)

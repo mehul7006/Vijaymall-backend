@@ -296,6 +296,27 @@ public class SupplierCreditService {
   }
 
   /**
+   * Uses a new debit note on the supplier's other unpaid bills, oldest first, inside the caller's transaction.
+   *
+   * @return how much was used; the rest stays as credit
+   */
+  long payUnpaidBillsInTx(UUID actor, UUID supplierId, UUID noteId) {
+    Instant now = clock.instant();
+    repo.lockSupplier(supplierId);
+    Note note = repo.lockNote(noteId).orElseThrow();
+    long noteDue = repo.lockPurchases(List.of(note.purchaseId())).get(note.purchaseId()).duePaise();
+    long left = SupplierLedgerRepository.available(note.totalPaise(), note.creditUsedPaise(), noteDue);
+    long used = 0;
+    for (Due d : repo.lockUnpaidPurchases(supplierId)) {
+      long take = Math.min(left - used, d.duePaise());
+      if (take <= 0) break;
+      apply(actor, d.id(), note, take, "Return taken off this bill", now, now);
+      used += take;
+    }
+    return used;
+  }
+
+  /**
    * Pays {@code amount} of a purchase being recorded with the supplier's credit notes, oldest first, inside the caller's transaction.
    *
    * @throws ApiException 422 {@code CREDIT_EXCEEDS_AVAILABLE} when the supplier has less credit

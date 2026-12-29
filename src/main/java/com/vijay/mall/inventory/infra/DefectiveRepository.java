@@ -17,18 +17,19 @@ public class DefectiveRepository {
   /**
    * A batch of returned goods in the defective ledger, with its review and final-decision details.
    * <p>{@code status} is {@code PENDING_REVIEW}, {@code HELD}, {@code WRITTEN_OFF}, {@code RETURNED_TO_SUPPLIER} or {@code RESTOCKED};
+   * {@code supplierNote} is the debit note made when it went to the supplier (empty when none was);
    * {@code source} says where it came from and {@code refId} is the return or order behind it.
    */
   @Schema(name = "DefectiveRow")
   public record Row(UUID id, UUID productId, String productName, int qty, String source, UUID refId, String note, String status, Instant createdAt,
                     UUID createdBy, Instant reviewedAt, UUID reviewedBy, String reviewNote, Instant resolvedAt, UUID resolvedBy,
-                    String resolveNote) {}
+                    String resolveNote, String supplierNote) {}
 
   /** Per product: units confirmed defective and held, units waiting for review, and the number of open batches. */
   public record Summary(UUID productId, String productName, long heldQty, long pendingReviewQty, long batches) {}
 
   private static final String SELECT = "select d.id, d.product_id, p.name_en, d.qty, d.source, d.ref_id, d.note, d.status, d.created_at, d.created_by, "
-      + "d.reviewed_at, d.reviewed_by, d.review_note, d.resolved_at, d.resolved_by, d.resolve_note from defective_stock d join product p on p.id = d.product_id ";
+      + "d.reviewed_at, d.reviewed_by, d.review_note, d.resolved_at, d.resolved_by, d.resolve_note, d.supplier_note from defective_stock d join product p on p.id = d.product_id ";
 
   private final JdbcClient jdbc;
 
@@ -47,7 +48,7 @@ public class DefectiveRepository {
         r.getObject("ref_id", UUID.class), r.getString("note"), r.getString("status"), r.getTimestamp("created_at").toInstant(),
         r.getObject("created_by", UUID.class), r.getTimestamp("reviewed_at") == null ? null : r.getTimestamp("reviewed_at").toInstant(),
         r.getObject("reviewed_by", UUID.class), r.getString("review_note"), r.getTimestamp("resolved_at") == null ? null : r.getTimestamp("resolved_at").toInstant(),
-        r.getObject("resolved_by", UUID.class), r.getString("resolve_note"));
+        r.getObject("resolved_by", UUID.class), r.getString("resolve_note"), r.getString("supplier_note"));
   }
 
   /** Finds one batch by id, with the product's English name. */
@@ -88,6 +89,11 @@ public class DefectiveRepository {
   public boolean review(UUID id, String newStatus, String note, UUID actor, Instant now) {
     return jdbc.sql("update defective_stock set status = :s, reviewed_at = :t, reviewed_by = :a, review_note = :n where id = :id and status = 'PENDING_REVIEW'")
         .param("s", newStatus).param("t", Timestamp.from(now)).param("a", actor).param("n", note).param("id", id).update() == 1;
+  }
+
+  /** Keeps the debit note number(s) made for a batch sent to the supplier. */
+  public void setSupplierNote(UUID id, String noteNos) {
+    jdbc.sql("update defective_stock set supplier_note = :n where id = :id").param("n", noteNos).param("id", id).update();
   }
 
   /** Moves a HELD batch to its final status; false when it was not HELD (already dealt with, or unknown). */

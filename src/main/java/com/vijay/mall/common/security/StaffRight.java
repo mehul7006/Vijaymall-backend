@@ -35,7 +35,7 @@ public enum StaffRight {
   CUSTOMERS("accounts", false, null, "GET,POST,PATCH /admin/customers/**"),
   // ---- purchases and expenses
   PURCHASES("purchases", true, null, "GET,POST /admin/purchases", "GET,PATCH /admin/purchases/*", "GET,POST /admin/purchases/*/attachment",
-      "GET,POST /admin/purchases/*/returns", "GET /admin/purchase-returns/**", "GET,POST /admin/suppliers", "GET,PUT /admin/suppliers/*",
+      "GET,POST /admin/purchases/*/returns", "POST /admin/stock/removals/*/supplier-return", "GET /admin/purchase-returns/**", "GET,POST /admin/suppliers", "GET,PUT /admin/suppliers/*",
       "GET /admin/suppliers/*/*", "GET /admin/suppliers/*/statement/export"),
   PURCHASE_MANAGE("purchases", false, PURCHASES, "DELETE /admin/purchases/*/attachment", "POST /admin/suppliers/*/activate",
       "POST /admin/suppliers/*/deactivate", "POST /admin/suppliers/*/refunds"),

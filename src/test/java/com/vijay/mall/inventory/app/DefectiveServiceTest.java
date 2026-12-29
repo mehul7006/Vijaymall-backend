@@ -43,7 +43,7 @@ class DefectiveServiceTest {
   }
 
   private DefectiveRepository.Row row(String status) {
-    return new DefectiveRepository.Row(batch, product, "Juice", 4, "POS_RETURN", null, null, status, now, actor, null, null, null, null, null, null);
+    return new DefectiveRepository.Row(batch, product, "Juice", 4, "POS_RETURN", null, null, status, now, actor, null, null, null, null, null, null, "");
   }
 
   private void batchIs(String status) { when(repo.find(batch)).thenReturn(Optional.of(row(status))); }

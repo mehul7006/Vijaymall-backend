@@ -68,14 +68,15 @@ public class PurchaseReturnService {
 
   /**
    * A debit note. {@code totalPaise} is the credit including GST. It was settled as: {@code dueReducedPaise} taken off what the delivery still
-   * owed, {@code refundedPaise} paid back by the supplier in {@code settleMode} (when that is not CREDIT_NOTE) and {@code creditKeptPaise} kept
+   * owed, {@code refundedPaise} paid back by the supplier in {@code settleMode} (when that is not CREDIT_NOTE) {@code adjustedPaise} taken off
+   * other unpaid bills of the same supplier (oldest first) and {@code creditKeptPaise} kept
    * as credit for the next payment to the supplier.
    */
   @Schema(name = "PurchaseReturnView")
   public record ReturnView(UUID id, UUID purchaseId, UUID supplierId, String supplierName, String invoiceNo, String noteNo, String reason,
                            long taxablePaise, long cgstPaise, long sgstPaise, long igstPaise, long cessPaise, long totalPaise, UUID createdBy,
                            Instant createdAt, List<ItemView> items, String settleMode, Long dueReducedPaise, long refundedPaise,
-                           Long creditKeptPaise) {}
+                           Long creditKeptPaise, long adjustedPaise) {}
 
   private final PurchaseRepository purchases;
   private final PurchaseReturnRepository repo;
@@ -115,10 +116,18 @@ public class PurchaseReturnService {
   public ReturnView create(UUID actor, String idemKey, UUID purchaseId, Input in) {
     PurchaseService.requireKey(idemKey);
     return ops.once(idemKey, "purchase-return", actor, AdminOps.fingerprint(purchaseId, in),
-        () -> tx.execute(s -> doCreate(actor, idemKey, purchaseId, in)), v -> v.id().toString(), ref -> get(UUID.fromString(ref)));
+        () -> tx.execute(s -> doCreate(actor, idemKey, purchaseId, in, true)), v -> v.id().toString(), ref -> get(UUID.fromString(ref)));
   }
 
-  private ReturnView doCreate(UUID actor, String idemKey, UUID purchaseId, Input in) {
+  /**
+   * Records a debit note for goods that are not in stock any more (removed as damaged, or brought back by a customer), inside the caller's
+   * transaction: the same rules and settlement as {@link #create}, but no stock moves.
+   */
+  ReturnView createWithoutStockInTx(UUID actor, String idemKey, UUID purchaseId, List<ItemInput> items, String reason) {
+    return doCreate(actor, idemKey, purchaseId, new Input(items, reason), false);
+  }
+
+  private ReturnView doCreate(UUID actor, String idemKey, UUID purchaseId, Input in, boolean fromStock) {
     String reason = in.reason().strip();
     List<ItemInput> asked = in.items();
     String settleMode = in.settleMode() == null || in.settleMode().isBlank() ? SupplierCreditService.CREDIT_NOTE : in.settleMode().strip().toUpperCase(Locale.ROOT);
@@ -146,7 +155,7 @@ public class PurchaseReturnService {
         throw ApiException.unprocessable("RETURN_EXCEEDS_RECEIVED", "More units than were received and not yet returned",
             Map.of("fields", Map.of("qty", "at most " + (units - l.returnedQty())), "purchaseItemId", l.id()));
       }
-      int onHand = inventory.quantityForUpdate(l.productId());
+      int onHand = fromStock ? inventory.quantityForUpdate(l.productId()) : i.qty();
       if (onHand < i.qty()) {
         throw ApiException.unprocessable("INSUFFICIENT_STOCK_FOR_RETURN", "The shop no longer has these units in stock",
             Map.of("fields", Map.of("qty", "only " + onHand + " in stock"), "productId", l.productId(), "onHand", onHand));
@@ -159,10 +168,10 @@ public class PurchaseReturnService {
     repo.insert(new PurchaseReturnRepository.Return(id, purchaseId, null, null, null, noteNo, reason, total, actor, now), idemKey, items);
     for (var item : items) {
       purchases.addReturnedQty(item.purchaseItemId(), item.qty());
-      inventory.returnToSupplier(item.productId(), item.qty(), purchaseId, id, actor);
+      if (fromStock) inventory.returnToSupplier(item.productId(), item.qty(), purchaseId, id, actor);
     }
     purchases.addReturned(purchaseId, total.totalPaise());
-    // what the delivery still owed is reduced first; only the rest is credit, kept for the next payment or paid back now
+    // what the delivery still owed is reduced first; the rest is paid back now, or taken off the supplier's other unpaid bills and then kept
     long dueReduced = Math.max(0, Math.min(total.totalPaise(), dueBefore));
     long creditPart = total.totalPaise() - dueReduced;
     long refunded = 0;
@@ -173,8 +182,9 @@ public class PurchaseReturnService {
       refunded = creditPart;
       refundId = refund.id();
     }
-    repo.settle(id, new Settlement(refunded > 0 ? settleMode : SupplierCreditService.CREDIT_NOTE, dueReduced, refunded, refundId));
-    audit.log(actor, "PURCHASE_RETURN", "purchase", purchaseId, noteNo + " credit=" + total.totalPaise() + " dueReduced=" + dueReduced
+    long adjusted = !refundNow && creditPart > 0 && supplierCredit != null ? supplierCredit.payUnpaidBillsInTx(actor, header.supplierId(), id) : 0;
+    repo.settle(id, new Settlement(refunded > 0 ? settleMode : SupplierCreditService.CREDIT_NOTE, dueReduced, refunded, refundId, adjusted));
+    audit.log(actor, "PURCHASE_RETURN", "purchase", purchaseId, noteNo + " credit=" + total.totalPaise() + " dueReduced=" + dueReduced + (adjusted > 0 ? " otherBills=" + adjusted : "")
         + (refunded > 0 ? " refunded=" + refunded + " " + settleMode : "") + " " + reason);
     return get(id);
   }
@@ -220,14 +230,14 @@ public class PurchaseReturnService {
     Map<UUID, Settlement> settled = repo.settlementsOf(returns.stream().map(PurchaseReturnRepository.Return::id).toList());
     return returns.stream().map(r -> {
       Amounts a = r.amounts();
-      Settlement s = settled.getOrDefault(r.id(), new Settlement(SupplierCreditService.CREDIT_NOTE, null, 0, null));
-      Long kept = s.dueReducedPaise() == null ? null : a.totalPaise() - s.dueReducedPaise() - s.refundedPaise();
+      Settlement s = settled.getOrDefault(r.id(), new Settlement(SupplierCreditService.CREDIT_NOTE, null, 0, null, 0));
+      Long kept = s.dueReducedPaise() == null ? null : a.totalPaise() - s.dueReducedPaise() - s.refundedPaise() - s.adjustedPaise();
       List<ItemView> lines = items.getOrDefault(r.id(), List.of()).stream().map(i -> new ItemView(i.purchaseItemId(), i.productId(),
           names.getOrDefault(i.productId(), "?"), i.qty(), i.amounts().taxablePaise(), i.amounts().cgstPaise(), i.amounts().sgstPaise(),
           i.amounts().igstPaise(), i.amounts().cessPaise(), i.amounts().totalPaise())).toList();
       return new ReturnView(r.id(), r.purchaseId(), r.supplierId(), r.supplierName(), r.invoiceNo(), r.noteNo(), r.reason(), a.taxablePaise(),
           a.cgstPaise(), a.sgstPaise(), a.igstPaise(), a.cessPaise(), a.totalPaise(), r.createdBy(), r.createdAt(), lines, s.mode(),
-          s.dueReducedPaise(), s.refundedPaise(), kept);
+          s.dueReducedPaise(), s.refundedPaise(), kept, s.adjustedPaise());
     }).toList();
   }
 }

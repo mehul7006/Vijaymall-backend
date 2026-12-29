@@ -363,12 +363,13 @@ public class ReportExportService {
     b.facts("", facts);
     List<List<Object>> rows = new ArrayList<>();
     for (var x : r.items()) {
-      rows.add(row(when(x.at()), x.name(), x.packSize(), x.batchNo(), ReportExports.day(x.expiryDate()), x.qty(), x.costKnown() ? money(x.costPaise()) : "?",
-          RemovalReason.parse(x.reason()).label(), x.comment(), x.by().isEmpty() ? "Automatic" : x.by()));
+      rows.add(row(when(x.at()), x.name(), x.packSize(), x.batchNo(), ReportExports.day(x.expiryDate()), x.qty(), x.costKnown() ? money(x.costPaise() - x.returnedCostPaise()) : "?",
+          x.returnedQty() == 0 ? "" : x.returnedQty() + " (" + x.supplierNote() + ")", RemovalReason.parse(x.reason()).label(), x.comment(), x.by().isEmpty() ? "Automatic" : x.by()));
     }
-    b.table("", List.of(text("Date"), text("Product"), text("Pack"), text("Batch"), text("Expiry"), num("Qty"), num("Cost"), text("Reason"),
-        text("Comment"), text("By")), rows, row("TOTAL", "", "", "", "", "", money(r.costPaise()), "", "", ""));
-    b.note("Removed without a sale: not in sales, GST on sales, cash or bank. The cost is the \"Stock written off\" loss. Weighed items are in grams.");
+    b.table("", List.of(text("Date"), text("Product"), text("Pack"), text("Batch"), text("Expiry"), num("Qty"), num("Loss"), text("Sent to supplier"), text("Reason"),
+        text("Comment"), text("By")), rows, row("TOTAL", "", "", "", "", "", money(r.costPaise()), "", "", "", ""));
+    b.note("Removed without a sale: not in sales, GST on sales, cash or bank. The cost is the \"Stock written off\" loss. Weighed items are in grams. "
+        + "Units sent to the supplier with a debit note are not a loss.");
     if (r.truncated()) b.note("Only the newest " + DestroyedStockService.MAX_ROWS + " entries fit; pick a shorter period for the rest.");
     return new Export(b.build(), "DESTROYED_STOCK_" + r.from() + "_" + r.to());
   }
