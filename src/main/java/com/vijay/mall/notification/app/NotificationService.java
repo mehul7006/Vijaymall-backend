@@ -1,6 +1,7 @@
 package com.vijay.mall.notification.app;
 
 import com.vijay.mall.catalog.app.CatalogService;
+import com.vijay.mall.common.StockQuantity;
 import com.vijay.mall.common.Page;
 import com.vijay.mall.common.error.ApiException;
 import com.vijay.mall.common.outbox.OutboxMessage;
@@ -173,7 +174,7 @@ public class NotificationService {
   private static final int NAMES_SHOWN = 3;
 
   /** "Rice: 0 left, Dal: 3 left, Oil: 2 left (+4 more)". */
-  private static String stockLine(List<Map.Entry<String, Integer>> items) {
+  private static String stockLine(List<Map.Entry<String, String>> items) {
     String head = items.stream().limit(NAMES_SHOWN).map(e -> e.getKey() + ": " + e.getValue() + " left")
         .collect(Collectors.joining(", "));
     return items.size() > NAMES_SHOWN ? head + " (+" + (items.size() - NAMES_SHOWN) + " more)" : head;
@@ -185,10 +186,11 @@ public class NotificationService {
     Map<UUID, Integer> qty = new LinkedHashMap<>();
     items.forEach(i -> qty.put(UUID.fromString(i.path("productId").asString()), i.path("qty").asInt()));
     Map<UUID, String> names = catalog.activeNames(qty.keySet());
-    List<Map.Entry<String, Integer>> lines = qty.entrySet().stream().filter(e -> names.containsKey(e.getKey()))
-        .map(e -> Map.entry(names.get(e.getKey()), e.getValue())).toList();
+    Map<UUID, String> weighed = catalog.weighedUnits(names.keySet());
+    List<Map.Entry<String, String>> lines = qty.entrySet().stream().filter(e -> names.containsKey(e.getKey()))
+        .map(e -> Map.entry(names.get(e.getKey()), StockQuantity.text(e.getValue(), weighed.get(e.getKey())))).toList();
     if (lines.isEmpty()) return;
-    boolean anyEmpty = lines.stream().anyMatch(e -> e.getValue() <= 0);
+    boolean anyEmpty = qty.entrySet().stream().anyMatch(e -> names.containsKey(e.getKey()) && e.getValue() <= 0);
     String title = anyEmpty ? "Out of stock" : "Low stock";
     UUID first = qty.keySet().stream().filter(names::containsKey).findFirst().orElseThrow();
     for (UUID staff : profiles.staffIds()) notify(staff, title, stockLine(lines), "STOCK", first.toString());
@@ -200,8 +202,9 @@ public class NotificationService {
     if (catalog == null || inventory == null) return;
     var low = inventory.lowStock(200);
     Map<UUID, String> names = catalog.activeNames(low.stream().map(s -> s.productId()).toList());
-    List<Map.Entry<String, Integer>> lines = low.stream().filter(s -> names.containsKey(s.productId()))
-        .map(s -> Map.entry(names.get(s.productId()), s.qty())).toList();
+    Map<UUID, String> weighed = catalog.weighedUnits(names.keySet());
+    List<Map.Entry<String, String>> lines = low.stream().filter(s -> names.containsKey(s.productId()))
+        .map(s -> Map.entry(names.get(s.productId()), StockQuantity.text(s.qty(), weighed.get(s.productId())))).toList();
     if (lines.isEmpty()) return;
     String title = lines.size() + (lines.size() == 1 ? " product needs" : " products need") + " restocking";
     for (UUID staff : profiles.staffIds()) notify(staff, title, stockLine(lines), "STOCK", null);

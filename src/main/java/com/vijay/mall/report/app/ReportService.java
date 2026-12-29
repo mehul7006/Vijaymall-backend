@@ -1,6 +1,7 @@
 package com.vijay.mall.report.app;
 
 import com.vijay.mall.catalog.app.CatalogService;
+import com.vijay.mall.common.StockQuantity;
 import com.vijay.mall.common.cache.AppCaches;
 import com.vijay.mall.inventory.app.InventoryService;
 import com.vijay.mall.inventory.infra.InventoryRepository;
@@ -40,7 +41,7 @@ public class ReportService {
    * A product at or below its stock alert level.
    * @param qty units left
    */
-  public record LowItem(UUID productId, String name, int qty) {}
+  public record LowItem(UUID productId, String name, int qty, String qtyText) {}
 
   /**
    * Numbers on the admin dashboard. Online sales exclude cancelled and unpaid orders.
@@ -178,7 +179,9 @@ public class ReportService {
   public List<LowItem> lowStock(int limit) {
     List<InventoryRepository.Stock> low = inventory.lowStock(Math.max(1, Math.min(limit, 200)));
     Map<UUID, String> names = catalog.names(low.stream().map(InventoryRepository.Stock::productId).toList());
-    return low.stream().map(s -> new LowItem(s.productId(), names.getOrDefault(s.productId(), "?"), s.qty())).toList();
+    Map<UUID, String> weighed = catalog.weighedUnits(names.keySet());
+    return low.stream().map(s -> new LowItem(s.productId(), names.getOrDefault(s.productId(), "?"), s.qty(),
+        StockQuantity.text(s.qty(), weighed.get(s.productId())))).toList();
   }
 
   private long scalar(String sql, Instant param) {

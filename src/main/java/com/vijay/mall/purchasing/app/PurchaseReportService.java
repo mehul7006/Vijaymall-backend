@@ -24,12 +24,15 @@ import org.springframework.stereotype.Service;
 /** Purchase reports for the admin: register, input GST, discounts and payables ageing. Dates are India dates; ranges are at most a year. */
 @Service
 public class PurchaseReportService {
-  /** One purchase line in the register (money in paise, the landed unit cost has 4 decimals). */
+  /**
+   * One purchase line in the register (money in paise, the landed unit cost has 4 decimals). {@code weighedUnit} is the unit of loose goods,
+   * whose quantity is in grams (ml) and whose cost is per gram; null for counted goods.
+   */
   @Schema(name = "PurchaseRegisterRow")
   public record RegisterView(UUID purchaseId, String invoiceNo, LocalDate invoiceDate, UUID supplierId, String supplierName, String gstMode,
                              UUID productId, String productName, int qty, int freeQty, BigDecimal unitCostPaise, long discountPaise, long taxablePaise,
                              @GstRateJson BigDecimal gstPercent, long cgstPaise, long sgstPaise, long igstPaise, long cessPaise, long lineTotalPaise,
-                             BigDecimal landedUnitCostPaise) {}
+                             BigDecimal landedUnitCostPaise, String weighedUnit) {}
 
   /** Input tax of one GST mode and rate, net of debit notes. Creditable tax is claimed back (REGULAR); the rest is part of the cost. */
   @Schema(name = "PurchaseGstLine")
@@ -79,9 +82,11 @@ public class PurchaseReportService {
     LocalDate[] r = range(from, to);
     Page<PurchaseReportRepository.RegisterRow> p = repo.register(r[0], r[1], supplierId, productId, gstRate, Math.max(0, page), Page.clampSize(size));
     Map<UUID, String> names = catalog.names(p.items().stream().map(PurchaseReportRepository.RegisterRow::productId).distinct().toList());
+    Map<UUID, String> weighed = catalog.weighedUnits(names.keySet());
     return p.withItems(p.items().stream().map(x -> new RegisterView(x.purchaseId(), x.invoiceNo(), x.invoiceDate(), x.supplierId(), x.supplierName(),
         x.gstMode(), x.productId(), names.getOrDefault(x.productId(), "?"), x.qty(), x.freeQty(), PurchaseMath.plain(x.unitCostPaise()), x.discountPaise(), x.taxablePaise(),
-        x.gstPercent(), x.cgstPaise(), x.sgstPaise(), x.igstPaise(), x.cessPaise(), x.lineTotalPaise(), x.landedUnitCost().setScale(4))).toList());
+        x.gstPercent(), x.cgstPaise(), x.sgstPaise(), x.igstPaise(), x.cessPaise(), x.lineTotalPaise(), x.landedUnitCost().setScale(4),
+        weighed.get(x.productId()))).toList());
   }
 
   /** Input GST by mode and rate for the range: purchases and freight by invoice date, minus debit notes by the day they were made. */

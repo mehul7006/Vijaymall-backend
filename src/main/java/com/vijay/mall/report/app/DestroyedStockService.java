@@ -29,7 +29,7 @@ public class DestroyedStockService {
    * Quantities of weighed products are in grams.
    */
   public record DestroyedRow(UUID id, Instant at, UUID productId, String name, String packSize, String batchNo, LocalDate expiryDate, int qty, long costPaise,
-                    boolean costKnown, String reason, String comment, String by, int returnedQty, long returnedCostPaise, String supplierNote, boolean hasBill) {}
+                    boolean costKnown, String reason, String comment, String by, int returnedQty, long returnedCostPaise, String supplierNote, boolean hasBill, String weighedUnit) {}
 
   /** The entries and cost of one reason. */
   public record DestroyedReasonSum(String reason, long entries, long costPaise) {}
@@ -68,8 +68,9 @@ public class DestroyedStockService {
         .query((r, _) -> new DestroyedReasonSum(r.getString("reason"), r.getLong("n"), r.getLong("cost"))).list();
     List<DestroyedRow> rows = new ArrayList<>(jdbc.sql("""
             select s.id, s.created_at, s.product_id, p.name_en, coalesce(p.pack_size, '') pack_size, l.batch_no, l.expiry_date, s.qty, s.cost_paise,
-              s.cost_known, s.reason, s.comment, s.returned_qty, s.returned_cost_paise, s.supplier_note, l.purchase_item_id is not null has_bill, coalesce(nullif(u.name, ''), u.email, u.mobile, '') by_name
-            from stock_removal s join product p on p.id = s.product_id join stock_lot l on l.id = s.lot_id left join users u on u.id = s.actor_id
+              s.cost_known, s.reason, s.comment, s.returned_qty, s.returned_cost_paise, s.supplier_note, l.purchase_item_id is not null has_bill,
+              case when x.sold_by = 'WEIGHT' then p.unit end weighed_unit, coalesce(nullif(u.name, ''), u.email, u.mobile, '') by_name
+            from stock_removal s join product p on p.id = s.product_id left join product_pos x on x.product_id = p.id join stock_lot l on l.id = s.lot_id left join users u on u.id = s.actor_id
             where s.created_at >= :f and s.created_at < :t and (:r = '' or s.reason = :r)
             order by s.created_at desc, s.id limit :lim""")
         .param("f", start).param("t", end).param("r", why).param("lim", MAX_ROWS + 1)
@@ -77,7 +78,7 @@ public class DestroyedStockService {
             r.getObject("product_id", UUID.class), r.getString("name_en"), r.getString("pack_size"), r.getString("batch_no"),
             r.getObject("expiry_date", LocalDate.class), r.getInt("qty"), r.getLong("cost_paise"), r.getBoolean("cost_known"), r.getString("reason"),
             r.getString("comment"), r.getString("by_name"), r.getInt("returned_qty"), r.getLong("returned_cost_paise"), r.getString("supplier_note"),
-            r.getBoolean("has_bill"))).list());
+            r.getBoolean("has_bill"), r.getString("weighed_unit"))).list());
     boolean cut = rows.size() > MAX_ROWS;
     if (cut) rows.removeLast();
     return new DestroyedReport(f, t, sums.stream().mapToLong(DestroyedReasonSum::entries).sum(), sums.stream().mapToLong(DestroyedReasonSum::costPaise).sum(), cut, sums, rows);

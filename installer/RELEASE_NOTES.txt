@@ -1,6 +1,6 @@
-- Fixed: a new item saved with no stock, or an item edited while out of stock, became "Inactive" by itself. It now stays on sale.
-- Fixed: the "Available for sale" switch on the product page did not stay on after saving. It now works. Items that are already inactive: open the item, turn on "Available for sale" and save once.
-- New: "Send to supplier" in the Destroyed stock report. Damaged or expired goods go back to the supplier with a debit note, and their cost is no longer a loss.
-- Damaged goods a customer brought back: "Return to supplier" now makes the debit note by itself.
-- A return is taken off what you owe that supplier, oldest unpaid bill first. If everything is paid, the amount is kept for the next bill.
-- Clearer help for loose items: MRP and price are for 1 kg, and the purchase quantity can be typed in kg or grams.
+- Fixed: stock of loose items was shown in grams (100 kg of dal looked like 100000). Inventory, dashboard, alerts, stock movement, expiry report, stock value and the PDF and Excel downloads now show kg.
+- Fixed: returning a loose item to the supplier took the number as grams. Now 100 means 100 kg, the same as on the purchase bill.
+- Kg is also typed in: sending damaged stock back, removing damaged stock, stock count, customer refund at the counter, and stock and low-stock alert on the item page. 2.5 means 2.5 kg. Items whose own unit is gram still take grams.
+- The purchase cost of loose items is shown for 1 kg.
+- Packed items, like a 1 kg packet, are still counted in pieces.
+- Please check: a loose item whose low-stock alert was 6 now shows 0.006 kg. Type the alert you want in kg, for example 5.

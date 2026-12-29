@@ -175,7 +175,8 @@ public class AdminCatalogController {
     Page<AdminProduct> found = catalog.adminList(q, categoryId, hotSale, active, lowStock, sort, page, size);
     // GST is read fresh for the page in one query: the list itself may come from the catalog cache, the rates must never be stale
     Map<UUID, ProductGst> gst = pos.gstFor(found.items().stream().map(AdminProduct::id).toList());
-    return found.withItems(found.items().stream().map(p -> AdminProductRow.of(p, gst.getOrDefault(p.id(), ProductGst.UNSET))).toList());
+    Map<UUID, String> weighed = catalog.weighedUnits(gst.keySet());
+    return found.withItems(found.items().stream().map(p -> AdminProductRow.of(p, gst.getOrDefault(p.id(), ProductGst.UNSET), weighed.containsKey(p.id()))).toList());
   }
 
   /**
@@ -200,7 +201,7 @@ public class AdminCatalogController {
   @GetMapping("/products/{id}")
   public AdminProductRow get(@PathVariable UUID id) {
     AdminProduct p = catalog.adminGet(id);
-    return AdminProductRow.of(p, pos.gstFor(List.of(id)).getOrDefault(id, ProductGst.UNSET));
+    return AdminProductRow.of(p, pos.gstFor(List.of(id)).getOrDefault(id, ProductGst.UNSET), catalog.weighedUnits(List.of(id)).containsKey(id));
   }
 
   /**

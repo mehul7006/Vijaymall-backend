@@ -71,8 +71,8 @@ class AdminProductGstTest {
   @Test
   void theProductFieldsStayAtTheTopLevelOfTheJsonAndTheRateIsAPlainNumber() throws Exception {
     UUID a = UUID.randomUUID();
-    String json = JsonMapper.builder().build().writeValueAsString(AdminProductRow.of(product(a), new ProductGst(GstRates.of("1.50"), "1006", true)));
+    String json = JsonMapper.builder().build().writeValueAsString(AdminProductRow.of(product(a), new ProductGst(GstRates.of("1.50"), "1006", true), true));
     assertThat(json).contains("\"id\":\"" + a + "\"").contains("\"pricePaise\":100").contains("\"gstPercent\":1.5,").contains("\"hsn\":\"1006\"")
-        .contains("\"gstConfigured\":true").doesNotContain("\"product\"");
+        .contains("\"gstConfigured\":true").contains("\"soldBy\":\"WEIGHT\"").doesNotContain("\"product\"");
   }
 }

@@ -12,6 +12,7 @@ import static com.vijay.mall.report.export.ReportExportService.when;
 import com.vijay.mall.catalog.app.CatalogService;
 import com.vijay.mall.catalog.domain.AdminCategory;
 import com.vijay.mall.catalog.domain.AdminProduct;
+import com.vijay.mall.common.StockQuantity;
 import com.vijay.mall.common.error.ApiException;
 import com.vijay.mall.common.export.ReportDoc;
 import com.vijay.mall.common.export.ReportDoc.Col;
@@ -424,11 +425,12 @@ public class ListExportService {
       default -> true;
     }).filter(p -> part.isEmpty() || (p.nameEn() + "\n" + p.nameGu() + "\n" + names.getOrDefault(p.categoryId(), "")).toLowerCase(Locale.ROOT).contains(part)).toList();
     Map<UUID, ProductGst> gst = found.isEmpty() ? Map.of() : posCatalog.gstFor(found.stream().map(AdminProduct::id).toList());
+    Map<UUID, String> weighed = catalog.weighedUnits(gst.keySet());
     List<List<Object>> rows = new ArrayList<>();
     for (AdminProduct p : found) {
       ProductGst g = gst.getOrDefault(p.id(), ProductGst.UNSET);
       rows.add(row(p.nameEn(), p.packSize(), names.getOrDefault(p.categoryId(), ""), g.hsn(),
-          g.gstPercent() == null ? "" : g.gstPercent().stripTrailingZeros().toPlainString() + "%", money(p.mrpPaise()), money(p.pricePaise()), p.qtyOnHand(),
+          g.gstPercent() == null ? "" : g.gstPercent().stripTrailingZeros().toPlainString() + "%", money(p.mrpPaise()), money(p.pricePaise()), StockQuantity.cell(p.qtyOnHand(), weighed.get(p.id())),
           !p.active() ? "Inactive" : p.qtyOnHand() <= 0 ? "Out of stock" : p.qtyOnHand() <= p.lowThreshold() ? "Low" : ""));
     }
     var b = doc("Inventory" + switch (want) {
@@ -440,7 +442,7 @@ public class ListExportService {
     }, asOn());
     b.facts("", List.of(new Fact("Packs", rows.size())));
     b.table("", List.of(text("Product"), text("Pack"), text("Category"), text("HSN"), num("GST"), num("MRP"), num("Price"), num("Stock"), text("Note")), rows, null);
-    b.note("Weighed items are in grams.");
+    b.note("Price and MRP of loose items are for 1 kg (or 1 litre).");
     return done(b, all.truncated(), q, "INVENTORY_" + today());
   }
 

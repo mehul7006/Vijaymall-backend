@@ -413,6 +413,15 @@ public class ProductRepository {
     return jpa.findAllById(ids).stream().filter(e -> e.active).collect(Collectors.toMap(e -> e.id, e -> e.nameEn));
   }
 
+  /** The unit of those of the given products that are sold by weight (stock in grams or ml), keyed by id; counted products are left out. */
+  @Transactional(readOnly = true)
+  public Map<UUID, String> weighedUnits(Collection<UUID> ids) {
+    if (ids.isEmpty()) return Map.of();
+    List<?> rows = em.createNativeQuery("select p.id, p.unit from product p join product_pos x on x.product_id = p.id "
+        + "where x.sold_by = 'WEIGHT' and p.id in (:ids)").setParameter("ids", ids).getResultList();
+    return rows.stream().map(r -> (Object[]) r).collect(Collectors.toMap(r -> (UUID) r[0], r -> r[1] == null ? "" : r[1].toString()));
+  }
+
   /** English names for the given products, keyed by id. */
   @Transactional(readOnly = true)
   public Map<UUID, String> names(Collection<UUID> ids) {

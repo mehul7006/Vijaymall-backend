@@ -6,6 +6,7 @@ import static com.vijay.mall.common.export.ReportDoc.row;
 import static com.vijay.mall.common.export.ReportDoc.text;
 
 import com.vijay.mall.catalog.app.CatalogService;
+import com.vijay.mall.common.StockQuantity;
 import com.vijay.mall.common.Page;
 import com.vijay.mall.common.ReferenceNumbers;
 import com.vijay.mall.common.error.ApiException;
@@ -85,6 +86,7 @@ public class ReportExportService {
   private final CounterControlsService controls;
   private final ExpiryReportService expiry;
   private final DestroyedStockService destroyed;
+  private final CatalogService catalog;
   private final ReportService reports;
   private final LotReportService lots;
   private final PurchaseReportService purchases;
@@ -99,8 +101,9 @@ public class ReportExportService {
                              FinancialStatementService fin, SalesRegisterService sales, ReportSummaryService summaries, CreditReportService credit,
                              CounterControlsService controls, ExpiryReportService expiry, ReportService reports, LotReportService lots,
                              PurchaseReportService purchases, ExpenseService expenses, BankReportService bank, PayrollService payroll,
-                             ShiftService shifts, AuditLogService audit, DestroyedStockService destroyed) {
+                             ShiftService shifts, AuditLogService audit, DestroyedStockService destroyed, CatalogService catalog) {
     this.destroyed = destroyed;
+    this.catalog = catalog;
     this.shop = shop;
     this.jdbc = jdbc;
     this.clock = clock;
@@ -235,7 +238,8 @@ public class ReportExportService {
     b.table("Day by day", List.of(text("Date"), num("Bills + orders"), num("Sales")), days, row("TOTAL", s.orders(), money(s.salesPaise())));
     List<List<Object>> top = new ArrayList<>();
     int i = 1;
-    for (var p : s.topProducts()) top.add(row(i++, p.name(), p.qty(), money(p.salesPaise())));
+    Map<UUID, String> weighed = catalog.weighedUnits(s.topProducts().stream().map(p -> p.productId()).toList());
+    for (var p : s.topProducts()) top.add(row(i++, p.name(), StockQuantity.cell(p.qty(), weighed.get(p.productId())), money(p.salesPaise())));
     b.table("Top products", List.of(num("#"), text("Product"), num("Qty"), num("Sales")), top, null);
     b.note("Refunds are listed apart and are not taken off the sales.");
     return new Export(b.build(), "SALES_SUMMARY_" + s.from() + "_" + s.to());
@@ -335,22 +339,34 @@ public class ReportExportService {
 
   // ================================================================== stock
 
+  private static final String PER_KG = "The cost of loose items is for 1 kg (or 1 litre).";
+
   /** Lots expiring in a date range, day by day. */
   public Export expiry(LocalDate from, LocalDate to) {
     var r = expiry.report(from, to);
     var b = ReportDoc.builder("Expiry report", shopName(), ReportExports.period(r.from(), r.to()));
-    b.facts("", List.of(new Fact("Lots", r.lots()), new Fact("Qty", r.qty()), new Fact("Value at cost", money(r.valuePaise()))));
+    long pieces = 0, grams = 0;
+    for (var d : r.days()) {
+      for (var l : d.items()) {
+        if (l.weighedUnit() == null) pieces += l.qty();
+        else grams += l.qty();
+      }
+    }
+    Object qty = StockQuantity.total(pieces, grams);
+    b.facts("", List.of(new Fact("Lots", r.lots()), new Fact("Qty", qty), new Fact("Value at cost", money(r.valuePaise()))));
     List<List<Object>> rows = new ArrayList<>();
     for (var d : r.days()) {
       for (var l : d.items()) {
-        rows.add(row(ReportExports.day(d.date()), d.daysLeft() < 0 ? "Expired" : d.daysLeft() + " days", l.name(), l.packSize(), l.batchNo(), l.qty(),
-            money(l.unitCostPaise()), money(l.valuePaise()), money(l.mrpPaise()), ReportExports.day(l.purchaseDate()), l.supplierName(), l.invoiceNo()));
+        rows.add(row(ReportExports.day(d.date()), d.daysLeft() < 0 ? "Expired" : d.daysLeft() + " days", l.name(), l.packSize(), l.batchNo(),
+            StockQuantity.cell(l.qty(), l.weighedUnit()), money(l.weighedUnit() == null ? l.unitCostPaise() : Math.round(l.valuePaise() * 1000.0 / l.qty())),
+            money(l.valuePaise()), money(l.mrpPaise()), ReportExports.day(l.purchaseDate()), l.supplierName(), l.invoiceNo()));
       }
     }
     b.table("Lots", List.of(text("Expiry"), text("Left"), text("Product"), text("Pack"), text("Batch"), num("Qty"), num("Cost"), num("Value"),
-        num("MRP"), text("Bought"), text("Supplier"), text("Invoice")), rows, row("TOTAL", "", "", "", "", r.qty(), "", money(r.valuePaise()), "", "",
+        num("MRP"), text("Bought"), text("Supplier"), text("Invoice")), rows, row("TOTAL", "", "", "", "", qty, "", money(r.valuePaise()), "", "",
         "", ""));
     if (r.truncated()) b.note("Only part of the lots fit; pick a shorter period for the rest.");
+    b.note(PER_KG);
     return new Export(b.build(), "EXPIRY_" + r.from() + "_" + r.to());
   }
 
@@ -363,12 +379,12 @@ public class ReportExportService {
     b.facts("", facts);
     List<List<Object>> rows = new ArrayList<>();
     for (var x : r.items()) {
-      rows.add(row(when(x.at()), x.name(), x.packSize(), x.batchNo(), ReportExports.day(x.expiryDate()), x.qty(), x.costKnown() ? money(x.costPaise() - x.returnedCostPaise()) : "?",
-          x.returnedQty() == 0 ? "" : x.returnedQty() + " (" + x.supplierNote() + ")", RemovalReason.parse(x.reason()).label(), x.comment(), x.by().isEmpty() ? "Automatic" : x.by()));
+      rows.add(row(when(x.at()), x.name(), x.packSize(), x.batchNo(), ReportExports.day(x.expiryDate()), StockQuantity.cell(x.qty(), x.weighedUnit()), x.costKnown() ? money(x.costPaise() - x.returnedCostPaise()) : "?",
+          x.returnedQty() == 0 ? "" : StockQuantity.text(x.returnedQty(), x.weighedUnit()) + " (" + x.supplierNote() + ")", RemovalReason.parse(x.reason()).label(), x.comment(), x.by().isEmpty() ? "Automatic" : x.by()));
     }
     b.table("", List.of(text("Date"), text("Product"), text("Pack"), text("Batch"), text("Expiry"), num("Qty"), num("Loss"), text("Sent to supplier"), text("Reason"),
         text("Comment"), text("By")), rows, row("TOTAL", "", "", "", "", "", money(r.costPaise()), "", "", "", ""));
-    b.note("Removed without a sale: not in sales, GST on sales, cash or bank. The cost is the \"Stock written off\" loss. Weighed items are in grams. "
+    b.note("Removed without a sale: not in sales, GST on sales, cash or bank. The cost is the \"Stock written off\" loss. "
         + "Units sent to the supplier with a debit note are not a loss.");
     if (r.truncated()) b.note("Only the newest " + DestroyedStockService.MAX_ROWS + " entries fit; pick a shorter period for the rest.");
     return new Export(b.build(), "DESTROYED_STOCK_" + r.from() + "_" + r.to());
@@ -379,16 +395,19 @@ public class ReportExportService {
     var r = lots.expiring(days);
     var b = ReportDoc.builder("Expiring stock", shopName(), "Up to " + ReportExports.day(r.until()) + " (" + r.days() + " days)");
     List<List<Object>> rows = new ArrayList<>();
-    long value = 0, qty = 0;
+    Map<UUID, String> weighed = catalog.weighedUnits(r.lots().stream().map(l -> l.productId()).distinct().toList());
+    long value = 0, qty = 0, grams = 0;
     for (var l : r.lots()) {
+      String unit = weighed.get(l.productId());
       long v = l.unitCost() == null ? 0 : l.unitCost().multiply(BigDecimal.valueOf(l.qtyRemaining())).setScale(0, RoundingMode.HALF_UP).longValue();
       value += v;
-      qty += l.qtyRemaining();
-      rows.add(row(ReportExports.day(l.expiryDate()), l.productName(), l.batchNo(), l.qtyRemaining(), l.costKnown() ? money(v) : "?",
+      if (unit == null) qty += l.qtyRemaining();
+      else grams += l.qtyRemaining();
+      rows.add(row(ReportExports.day(l.expiryDate()), l.productName(), l.batchNo(), StockQuantity.cell(l.qtyRemaining(), unit), l.costKnown() ? money(v) : "?",
           money(l.mrpPaise()), l.supplierName(), l.invoiceNo()));
     }
     b.table("", List.of(text("Expiry"), text("Product"), text("Batch"), num("Qty left"), num("Value at cost"), num("MRP"), text("Supplier"),
-        text("Invoice")), rows, row("TOTAL", "", "", qty, money(value), "", "", ""));
+        text("Invoice")), rows, row("TOTAL", "", "", StockQuantity.total(qty, grams), money(value), "", "", ""));
     if (r.truncated()) b.note("Only the first " + LotReportService.MAX_ROWS + " lots are listed.");
     return new Export(b.build(), "EXPIRING_STOCK_" + today());
   }
@@ -400,12 +419,12 @@ public class ReportExportService {
     var all = all(p -> p == 0 ? first.rows() : lots.valuation(g, p, 50).rows());
     var t = first.total();
     var b = ReportDoc.builder("Stock valuation by " + g, shopName(), "As on " + ReportExports.day(today()));
-    b.facts("", List.of(new Fact("Units", t.qty()), new Fact("Value at cost", money(t.valuePaise())),
-        new Fact("Products without cost", t.costUnknownProducts()), new Fact("Units without cost", t.costUnknownQty())));
+    b.facts("", List.of(new Fact("Units", t.qtyText()), new Fact("Value at cost", money(t.valuePaise())),
+        new Fact("Products without cost", t.costUnknownProducts()), new Fact("Units without cost", t.costUnknownText())));
     List<List<Object>> rows = new ArrayList<>();
-    for (var r : all.items()) rows.add(row(r.name(), r.qty(), money(r.valuePaise()), r.costUnknownQty()));
+    for (var r : all.items()) rows.add(row(r.name(), r.qtyText(), money(r.valuePaise()), r.costUnknownText()));
     b.table("", List.of(text("category".equals(g) ? "Category" : "Product"), num("Units"), num("Value at cost"), num("Units without cost")), rows,
-        row("TOTAL", t.qty(), money(t.valuePaise()), t.costUnknownQty()));
+        row("TOTAL", t.qtyText(), money(t.valuePaise()), t.costUnknownText()));
     if (all.truncated()) b.note(CUT);
     return new Export(b.build(), "STOCK_VALUATION_" + today());
   }
@@ -416,13 +435,13 @@ public class ReportExportService {
     var b = ReportDoc.builder("Low stock", shopName(), "As on " + ReportExports.day(today()));
     List<List<Object>> rows = new ArrayList<>();
     int i = 1;
-    for (var x : items) rows.add(row(i++, x.name(), x.qty()));
+    for (var x : items) rows.add(row(i++, x.name(), x.qtyText()));
     b.table("", List.of(num("#"), text("Product"), num("Stock")), rows, null);
     return new Export(b.build(), "LOW_STOCK_" + today());
   }
 
   /** One stock movement as read for the download. */
-  private record Move(Instant at, UUID productId, String name, String pack, int delta, String reason, UUID refId, UUID actorId) {}
+  private record Move(Instant at, UUID productId, String name, String pack, String weighedUnit, int delta, String reason, UUID refId, UUID actorId) {}
 
   /**
    * Stock movements of a period (both days included, India time; default the last 30 days): an item-wise summary (purchased in, returned to
@@ -433,24 +452,27 @@ public class ReportExportService {
     LocalDate f = from != null ? from : t.minusDays(29);
     if (f.isAfter(t)) throw ApiException.validation("from", "must not be after to");
     if (ChronoUnit.DAYS.between(f, t) > 366) throw ApiException.validation("to", "at most 366 days at a time");
-    List<Move> moves = jdbc.sql("select m.created_at, m.product_id, p.name_en, p.pack_size, p.unit, m.delta, m.reason, m.ref_id, m.actor_id "
-            + "from stock_movement m join product p on p.id = m.product_id where m.created_at >= :f and m.created_at < :t "
+    List<Move> moves = jdbc.sql("select m.created_at, m.product_id, p.name_en, p.pack_size, p.unit, m.delta, m.reason, m.ref_id, m.actor_id, "
+            + "case when x.sold_by = 'WEIGHT' then p.unit end "
+            + "from stock_movement m join product p on p.id = m.product_id left join product_pos x on x.product_id = p.id where m.created_at >= :f and m.created_at < :t "
             + "and (cast(:p as uuid) is null or m.product_id = cast(:p as uuid)) order by m.created_at desc, m.id limit :n")
         .param("f", java.sql.Timestamp.from(f.atStartOfDay(IST).toInstant())).param("t", java.sql.Timestamp.from(t.plusDays(1).atStartOfDay(IST).toInstant()))
         .param("p", productId == null ? null : productId.toString()).param("n", CAP + 1)
         .query((rs, i) -> new Move(rs.getTimestamp(1).toInstant(), rs.getObject(2, UUID.class), rs.getString(3),
-            blank(rs.getString(4)) ? rs.getString(5) : rs.getString(4), rs.getInt(6), rs.getString(7), rs.getObject(8, UUID.class),
+            blank(rs.getString(4)) ? rs.getString(5) : rs.getString(4), rs.getString(10), rs.getInt(6), rs.getString(7), rs.getObject(8, UUID.class),
             rs.getObject(9, UUID.class))).list();
     boolean cut = moves.size() > CAP;
     if (cut) moves = moves.subList(0, CAP);
     Map<UUID, String> refs = references.of(moves.stream().map(Move::refId).filter(Objects::nonNull).distinct().toList());
     Map<UUID, String> people = names(moves.stream().map(Move::actorId).filter(Objects::nonNull).distinct().toList());
 
-    record Sum(String name, String pack, long[] v) {}
+    record Sum(String name, String pack, String weighedUnit, long[] v) {
+      Object at(int col) { return StockQuantity.cell(v[col], weighedUnit); }
+    }
     Map<UUID, Sum> byItem = new LinkedHashMap<>();
-    long[] tot = new long[6];
+    long[] tot = new long[6], grams = new long[6]; // pieces and weights are never added together
     for (Move m : moves) {
-      Sum s = byItem.computeIfAbsent(m.productId(), k -> new Sum(m.name(), m.pack(), new long[6]));
+      Sum s = byItem.computeIfAbsent(m.productId(), k -> new Sum(m.name(), m.pack(), m.weighedUnit(), new long[6]));
       int col = switch (m.reason() == null ? "" : m.reason()) {
         case "PURCHASE" -> 0;
         case "PURCHASE_RETURN" -> 1;
@@ -461,30 +483,32 @@ public class ReportExportService {
       long v = col >= 1 && col <= 3 ? -m.delta() : m.delta();
       s.v()[col] += v;
       s.v()[5] += m.delta();
-      tot[col] += v;
-      tot[5] += m.delta();
+      long[] sum = m.weighedUnit() == null ? tot : grams;
+      sum[col] += v;
+      sum[5] += m.delta();
     }
     List<Sum> sums = new ArrayList<>(byItem.values());
     sums.sort((a, c) -> String.CASE_INSENSITIVE_ORDER.compare(a.name(), c.name()));
+    Object[] all = new Object[6];
+    for (int i = 0; i < 6; i++) all[i] = StockQuantity.total(tot[i], grams[i]);
     List<List<Object>> items = new ArrayList<>();
-    for (Sum s : sums) items.add(row(s.name(), s.pack(), s.v()[0], s.v()[1], s.v()[2], s.v()[3], s.v()[4], s.v()[5]));
+    for (Sum s : sums) items.add(row(s.name(), s.pack(), s.at(0), s.at(1), s.at(2), s.at(3), s.at(4), s.at(5)));
 
     String title = productId == null ? "Stock movement" : "Stock movement - " + (sums.isEmpty() ? "product" : sums.getFirst().name());
     var b = ReportDoc.builder(title, shopName(), ReportExports.period(f, t));
-    b.facts("", List.of(new Fact("Movements", moves.size()), new Fact("Products", sums.size()), new Fact("Purchased in", tot[0]),
-        new Fact("Returned to supplier", tot[1]), new Fact("Sold out", tot[2]), new Fact("Destroyed", tot[3]), new Fact("Other changes", tot[4]),
-        new Fact("Net change", tot[5])));
+    b.facts("", List.of(new Fact("Movements", moves.size()), new Fact("Products", sums.size()), new Fact("Purchased in", all[0]),
+        new Fact("Returned to supplier", all[1]), new Fact("Sold out", all[2]), new Fact("Destroyed", all[3]), new Fact("Other changes", all[4]),
+        new Fact("Net change", all[5])));
     b.table("Item-wise summary", List.of(text("Product"), text("Pack"), num("Purchased in"), num("Returned to supplier"), num("Sold out"),
             num("Destroyed"), num("Other (+/-)"), num("Net change")),
-        items, row("TOTAL", "", tot[0], tot[1], tot[2], tot[3], tot[4], tot[5]));
+        items, row("TOTAL", "", all[0], all[1], all[2], all[3], all[4], all[5]));
     List<List<Object>> rows = new ArrayList<>();
     for (Move m : moves) {
-      rows.add(row(when(m.at()), m.name(), m.pack(), m.delta() > 0 ? "+" + m.delta() : Integer.toString(m.delta()), reason(m.reason()),
+      rows.add(row(when(m.at()), m.name(), m.pack(), (m.delta() > 0 ? "+" : "") + StockQuantity.text(m.delta(), m.weighedUnit()), reason(m.reason()),
           m.refId() == null ? "" : refs.getOrDefault(m.refId(), ""), m.actorId() == null ? "" : people.getOrDefault(m.actorId(), "")));
     }
     b.table("Movements", List.of(text("Date"), text("Product"), text("Pack"), num("Change"), text("Reason"), text("Ref"), text("By")), rows, null);
-    b.note("Destroyed = damaged, expired, stolen or used stock. Other = stock counts and corrections. Sold out = counter and online sales less returns and cancelled orders. "
-        + "Weighed items are in grams.");
+    b.note("Destroyed = damaged, expired, stolen or used stock. Other = stock counts and corrections. Sold out = counter and online sales less returns and cancelled orders. ");
     if (cut) b.note(CUT);
     return new Export(b.build(), "STOCK_MOVEMENT_" + f + (f.equals(t) ? "" : "_" + t));
   }
@@ -520,14 +544,17 @@ public class ReportExportService {
     for (var r : all.items()) {
       long[] v = {r.discountPaise(), r.taxablePaise(), r.cgstPaise(), r.sgstPaise(), r.igstPaise(), r.cessPaise(), r.lineTotalPaise()};
       for (int i = 0; i < v.length; i++) t[i] += v[i];
-      rows.add(row(ReportExports.day(r.invoiceDate()), r.invoiceNo(), r.supplierName(), r.productName(), r.freeQty() > 0 ? r.qty() + " + " + r.freeQty()
-          + " free" : r.qty(), paise(r.unitCostPaise()), money(r.discountPaise()), money(r.taxablePaise()), pct(r.gstPercent()), money(r.cgstPaise()),
+      rows.add(row(ReportExports.day(r.invoiceDate()), r.invoiceNo(), r.supplierName(), r.productName(), r.freeQty() > 0
+          ? StockQuantity.text(r.qty(), r.weighedUnit()) + " + " + StockQuantity.text(r.freeQty(), r.weighedUnit()) + " free"
+          : StockQuantity.cell(r.qty(), r.weighedUnit()),
+          paise(r.weighedUnit() == null || r.unitCostPaise() == null ? r.unitCostPaise() : r.unitCostPaise().movePointRight(3)), money(r.discountPaise()), money(r.taxablePaise()), pct(r.gstPercent()), money(r.cgstPaise()),
           money(r.sgstPaise()), money(r.igstPaise()), money(r.cessPaise()), money(r.lineTotalPaise())));
     }
     b.table("", List.of(text("Date"), text("Invoice"), text("Supplier"), text("Product"), num("Qty"), num("Rate"), num("Discount"), num("Taxable"),
             num("GST %"), num("CGST"), num("SGST"), num("IGST"), num("Cess"), num("Total")), rows,
         row("TOTAL", "", "", "", "", "", money(t[0]), money(t[1]), "", money(t[2]), money(t[3]), money(t[4]), money(t[5]), money(t[6])));
     if (all.truncated()) b.note(CUT);
+    b.note(PER_KG);
     return new Export(b.build(), "PURCHASE_REGISTER" + datePart(from, to));
   }
 

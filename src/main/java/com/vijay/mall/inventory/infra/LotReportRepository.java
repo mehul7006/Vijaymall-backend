@@ -1,5 +1,6 @@
 package com.vijay.mall.inventory.infra;
 
+import com.vijay.mall.common.StockQuantity;
 import com.vijay.mall.common.Page;
 import com.vijay.mall.common.persistence.BoundedCount;
 import java.math.BigDecimal;
@@ -26,11 +27,16 @@ public class LotReportRepository {
     public int sold() { return qtyReceived - qtyRemaining; }
   }
 
-  /** Stock value of a product or category: units, value at cost, and how many of the units have no known cost. */
-  public record ValuationRow(UUID id, String name, long qty, long valuePaise, long costUnknownQty) {}
+  /**
+   * Stock value of a product or category: units, value at cost, and how many of the units have no known cost. The texts show loose goods in
+   * kg (or L), apart from the pieces.
+   */
+  public record ValuationRow(UUID id, String name, long qty, long valuePaise, long costUnknownQty, String qtyText,
+                             String costUnknownText) {}
 
   /** The whole stock value. */
-  public record ValuationTotal(long qty, long valuePaise, long costUnknownProducts, long costUnknownQty) {}
+  public record ValuationTotal(long qty, long valuePaise, long costUnknownProducts, long costUnknownQty, String qtyText,
+                               String costUnknownText) {}
 
   /** A group of the margin report: revenue before tax, cost of the goods, margin and margin percent (null when revenue is zero). */
   public record MarginRow(String key, String name, long revenuePaise, long costPaise, long marginPaise, Double marginPercent, long uncostedLines) {}
@@ -67,16 +73,27 @@ public class LotReportRepository {
         .param("until", until).param("lim", limit).query((r, _) -> row(r)).list();
   }
 
+  private static final String WEIGHED = "coalesce(sum(l.qty_remaining) filter (where x.sold_by = 'WEIGHT'), 0) as weighed, "
+      + "coalesce(sum(l.qty_remaining) filter (where x.sold_by = 'WEIGHT' and not l.cost_known), 0) as weighed_unknown ";
+
+  /** Column {@code all} as text, of which {@code weighed} is in grams; {@code unit} is the unit when the row is one product. */
+  private static String text(ResultSet r, String all, String weighed, String unit) throws SQLException {
+    long grams = r.getLong(weighed), pieces = r.getLong(all) - grams;
+    return pieces == 0 && grams > 0 && unit != null ? StockQuantity.text(grams, unit) : String.valueOf(StockQuantity.total(pieces, grams));
+  }
+
   /** Stock value by product or category (largest first). */
   public Page<ValuationRow> valuation(boolean byCategory, int page, int size) {
     String key = byCategory ? "c.id" : "p.id";
     String name = byCategory ? "c.name_en" : "p.name_en";
     String join = byCategory ? "join category c on c.id = p.category_id" : "";
     List<ValuationRow> rows = jdbc.sql("select " + key + " as id, " + name + " as name, sum(l.qty_remaining) as qty, "
-        + "round(sum(l.qty_remaining * l.unit_cost)) as value, coalesce(sum(l.qty_remaining) filter (where not l.cost_known), 0) as unknown "
-        + "from stock_lot l join product p on p.id = l.product_id " + join + " where l.qty_remaining > 0 group by " + key + ", " + name
+        + "round(sum(l.qty_remaining * l.unit_cost)) as value, coalesce(sum(l.qty_remaining) filter (where not l.cost_known), 0) as unknown, "
+        + (byCategory ? "null" : "max(p.unit)") + " as unit, " + WEIGHED
+        + "from stock_lot l join product p on p.id = l.product_id left join product_pos x on x.product_id = l.product_id " + join + " where l.qty_remaining > 0 group by " + key + ", " + name
         + " order by value desc, " + key + " limit :lim offset :off").param("lim", size + 1).param("off", (long) page * size)
-        .query((r, _) -> new ValuationRow(r.getObject("id", UUID.class), r.getString("name"), r.getLong("qty"), r.getLong("value"), r.getLong("unknown"))).list();
+        .query((r, _) -> new ValuationRow(r.getObject("id", UUID.class), r.getString("name"), r.getLong("qty"), r.getLong("value"), r.getLong("unknown"),
+            text(r, "qty", "weighed", r.getString("unit")), text(r, "unknown", "weighed_unknown", r.getString("unit")))).list();
     return BoundedCount.assemble(rows, page, size, () -> jdbc.sql("select count(*) from (select 1 from stock_lot l join product p on p.id = l.product_id "
         + join + " where l.qty_remaining > 0 group by " + key + " limit " + (BoundedCount.CAP + 1) + ") g").query(Long.class).single());
   }
@@ -84,9 +101,9 @@ public class LotReportRepository {
   /** The whole stock value and how much of it has no known cost. */
   public ValuationTotal valuationTotal() {
     return jdbc.sql("select coalesce(sum(qty_remaining), 0) as qty, coalesce(round(sum(qty_remaining * unit_cost)), 0) as value, "
-        + "count(distinct product_id) filter (where not cost_known) as products, coalesce(sum(qty_remaining) filter (where not cost_known), 0) as unknown "
-        + "from stock_lot where qty_remaining > 0").query((r, _) -> new ValuationTotal(r.getLong("qty"), r.getLong("value"), r.getLong("products"),
-        r.getLong("unknown"))).single();
+        + "count(distinct l.product_id) filter (where not cost_known) as products, coalesce(sum(qty_remaining) filter (where not cost_known), 0) as unknown, "
+        + WEIGHED + "from stock_lot l left join product_pos x on x.product_id = l.product_id where qty_remaining > 0").query((r, _) -> new ValuationTotal(r.getLong("qty"), r.getLong("value"), r.getLong("products"),
+        r.getLong("unknown"), text(r, "qty", "weighed", null), text(r, "unknown", "weighed_unknown", null))).single();
   }
 
   /**

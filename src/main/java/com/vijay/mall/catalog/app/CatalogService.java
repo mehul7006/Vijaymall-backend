@@ -233,6 +233,9 @@ public class CatalogService {
   /** English names of the given products keyed by id; unknown ids are simply absent. */
   public Map<UUID, String> names(Collection<UUID> ids) { return products.names(ids); }
 
+  /** The unit of those of the given products that are sold by weight, keyed by id: their stock is in grams (ml). Counted products are absent. */
+  public Map<UUID, String> weighedUnits(Collection<UUID> ids) { return products.weighedUnits(ids); }
+
   /** When any product last changed (the offline till compares this with the copy it holds). */
   public Instant lastChange() { return products.lastChange(); }
 
